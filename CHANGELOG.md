@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.5] - 2026-12-05
+
+### Added
+- Added `CONTRIBUTING.md` with project structure, workflow, and test/release conventions.
+- Added `LICENSE` to the repository root.
+
+### Changed
+- Bumped project version in `VERSION` to `0.6.5`.
+
 ## [0.6.4] - 2026-12-05
 
 ### Added
