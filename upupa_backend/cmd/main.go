@@ -128,6 +128,9 @@ func main() {
 		r.Post("/collections", collectionHandler.CreateCollectionHandler)
 		r.Get("/collections", collectionHandler.ListCollectionsHandler)
 
+		r.Post("/collections/export", collectionHandler.ExportCollectionsHandler)
+		r.Post("/collections/import", collectionHandler.ImportCollectionsHandler)
+
 		realtime.RegisterRoutes(r)
 
 		r.Route("/collections/{name}", func(subRouter chi.Router) {

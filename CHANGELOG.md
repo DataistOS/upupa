@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.4] - 2026-12-05
+
+### Added
+- **Schema Transfer API (`upupa_backend`):** Added `POST /api/v1/collections/export` and `POST /api/v1/collections/import` in `internal/features/collections/transfer.go` with topological dependency sorting for `relation` fields, relation ID/name mapping, `dryRun` preview mode, and optional `deleteMissing` cleanup.
+- **Flutter Admin Export & Import UI (`upupa_frontend`):** Added `CollectionTransferService`, `ExportCollectionsScreen` (collection selection, `Select all`, formatted JSON preview, and copy support), and `ImportCollectionsScreen` (JSON input, dry-run preview, and import summary).
+- **Settings & Routing Integration:** Added the **Schema Export & Import** card in `SettingsScreen` and registered `/settings/export` and `/settings/import` routes in `lib/main.dart`.
+
+### Changed
+- Bumped project version in `VERSION` to `0.6.4`.
+- Updated collection handlers, server routing (`cmd/main.go`), and frontend dependencies (`pubspec.yaml`) to support schema transfer workflows.
+
 ## [v0.6.0] - 2026-04-05
 
 ### Added

@@ -9,6 +9,8 @@ import 'features/auth/pages/admin_users_screen.dart';
 import 'features/auth/widgets/otp_login_form.dart';
 import 'features/auth/services/auth_service.dart';
 import 'features/collections/pages/collection_list_screen.dart';
+import 'features/settings/pages/export_collections_screen.dart';
+import 'features/settings/pages/import_collections_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -46,6 +48,8 @@ class UpupaApp extends StatelessWidget {
         '/login': (context) => const LoginScreen(),
         '/register': (context) => const RegisterScreen(),
         '/collections': (context) => const CollectionListScreen(),
+        '/settings/export': (context) => const ExportCollectionsScreen(),
+        '/settings/import': (context) => const ImportCollectionsScreen(),
 
         '/otp-login': (context) => Scaffold(
           appBar: AppBar(title: const Text('ورود با کد یک‌بار مصرف')),
