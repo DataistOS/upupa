@@ -6,6 +6,7 @@ import 'rule.dart';
 class Collection {
   final String id;
   final String name;
+  final String type;
   final bool system;
   final DateTime created;
   final DateTime updated;
@@ -17,6 +18,7 @@ class Collection {
   Collection({
     required this.id,
     required this.name,
+    this.type = 'base',
     required this.system,
     required this.created,
     required this.updated,
@@ -25,6 +27,10 @@ class Collection {
     this.indexes = const [],
     this.recordCount = 0,
   });
+
+  bool get isAuth => type == 'auth';
+  bool get isView => type == 'view';
+  bool get isBase => type == 'base' || type.isEmpty;
 
   factory Collection.fromJson(Map<String, dynamic> json) {
     final List<dynamic> schemaJson = json['schema'] ?? [];
@@ -42,9 +48,12 @@ class Collection {
         .map((i) => CollectionIndex.fromJson(i))
         .toList();
 
+    final rawType = (json['type'] ?? 'base').toString().trim().toLowerCase();
+
     return Collection(
       id: json['id'] ?? '',
       name: json['name'] ?? '',
+      type: rawType.isEmpty ? 'base' : rawType,
       system: json['system'] ?? false,
       created: DateTime.parse(json['created']),
       updated: DateTime.parse(json['updated']),
@@ -59,6 +68,7 @@ class Collection {
     return {
       'id': id,
       'name': name,
+      'type': type,
       'system': system,
       'created': created.toIso8601String(),
       'updated': updated.toIso8601String(),

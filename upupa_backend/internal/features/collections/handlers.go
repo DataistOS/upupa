@@ -79,6 +79,11 @@ func (h *Handler) CreateCollectionHandler(w http.ResponseWriter, r *http.Request
 		req.Indexes = []models.Index{}
 	}
 
+	if err := ApplyCollectionTypeDefaults(&req); err != nil {
+		h.respondWithError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	if err := ValidateCollectionIndexes(req); err != nil {
 		h.respondWithError(w, http.StatusBadRequest, err.Error())
 		return
@@ -161,6 +166,12 @@ func (h *Handler) UpdateCollectionHandler(w http.ResponseWriter, r *http.Request
 		col.Name = models.Slugify(req.Name)
 	}
 
+	if strings.TrimSpace(req.Type) != "" {
+		col.Type = req.Type
+	} else if strings.TrimSpace(col.Type) == "" {
+		col.Type = models.CollectionTypeBase
+	}
+
 	if req.Schema != nil {
 		col.Schema = req.Schema
 	}
@@ -169,6 +180,11 @@ func (h *Handler) UpdateCollectionHandler(w http.ResponseWriter, r *http.Request
 	}
 	if req.Indexes != nil {
 		col.Indexes = req.Indexes
+	}
+
+	if err := ApplyCollectionTypeDefaults(col); err != nil {
+		h.respondWithError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	if err := ValidateCollectionIndexes(*col); err != nil {
@@ -394,6 +410,11 @@ func (h *Handler) CreateRecordHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := EnsureWritableCollection(*col); err != nil {
+		h.respondWithError(w, http.StatusForbidden, err.Error())
+		return
+	}
+
 	authHeader := r.Header.Get("Authorization")
 	isAuthenticated := authHeader != "" && strings.HasPrefix(authHeader, "Bearer ")
 	if ruleErr := CheckCollectionRule(*col, "create", isAuthenticated); ruleErr != nil {
@@ -551,6 +572,11 @@ func (h *Handler) UpdateRecordHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := EnsureWritableCollection(*col); err != nil {
+		h.respondWithError(w, http.StatusForbidden, err.Error())
+		return
+	}
+
 	authHeader := r.Header.Get("Authorization")
 	isAuthenticated := authHeader != "" && strings.HasPrefix(authHeader, "Bearer ")
 	if ruleErr := CheckCollectionRule(*col, "update", isAuthenticated); ruleErr != nil {
@@ -624,6 +650,11 @@ func (h *Handler) DeleteRecordHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.respondWithError(w, http.StatusInternalServerError, "Failed to retrieve collection")
+		return
+	}
+
+	if err := EnsureWritableCollection(*col); err != nil {
+		h.respondWithError(w, http.StatusForbidden, err.Error())
 		return
 	}
 

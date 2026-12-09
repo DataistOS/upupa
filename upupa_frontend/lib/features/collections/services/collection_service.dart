@@ -54,14 +54,17 @@ class CollectionService {
     }
   }
 
-  static Future<Collection> createCollection(String name) async {
+  static Future<Collection> createCollection(
+    String name, {
+    String type = 'base',
+  }) async {
     final uri = Uri.parse('$_baseUrl/collections');
 
     try {
       final response = await http.post(
         uri,
         headers: _getHeaders(),
-        body: json.encode({'name': name}),
+        body: json.encode({'name': name, 'type': type}),
       );
 
       if (response.statusCode == 201) {
@@ -166,6 +169,30 @@ class CollectionService {
       } else {
         throw Exception(
           'Failed to update indexes. Status: ${response.statusCode}, Body: ${response.body}',
+        );
+      }
+    } catch (e) {
+      throw Exception('Failed to connect to API: $e');
+    }
+  }
+
+  Future<Collection> updateCollectionType(String type) async {
+    final uri = Uri.parse('$_baseUrl/collections/$collectionName');
+
+    try {
+      final response = await http.patch(
+        uri,
+        headers: _getHeaders(),
+        body: json.encode({'type': type}),
+      );
+
+      if (response.statusCode == 200) {
+        return Collection.fromJson(json.decode(response.body));
+      } else if (response.statusCode == 404) {
+        throw Exception('Collection not found for type update.');
+      } else {
+        throw Exception(
+          'Failed to update type. Status: ${response.statusCode}, Body: ${response.body}',
         );
       }
     } catch (e) {

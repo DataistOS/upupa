@@ -1,363 +1,170 @@
-// upupa_backend/internal/features/collections/transfer.go
-package collections
+// upupa_backend/internal/features/migrations/runner.go
+package migrations
 
 import (
+	"context"
+	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
+	"encoding/hex"
 	"fmt"
-	"io"
-	"log"
-	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
-
-	"upupa_backend/internal/store"
-	"upupa_backend/pkg/models"
 )
 
-const transferSchemaVersion = "1.0"
+type StepExecutor func(ctx context.Context, fileName string, raw []byte) error
 
-// ExportedCollection represents a portable collection schema definition.
-type ExportedCollection struct {
-	Name   string         `json:"name"`
-	Schema []models.Field `json:"schema"`
-	Rules  []models.Rule  `json:"rules"`
+type Runner struct {
+	db  *sql.DB
+	dir string
 }
 
-// TransferBundle is the standard JSON payload for exporting and importing collections.
-type TransferBundle struct {
-	Version     string               `json:"version"`
-	ExportedAt  time.Time            `json:"exportedAt"`
-	Collections []ExportedCollection `json:"collections"`
+func NewRunner(db *sql.DB, dir string) *Runner {
+	return &Runner{db: db, dir: dir}
 }
 
-// ExportRequest allows exporting all non-system collections or a specific subset by name.
-type ExportRequest struct {
-	Names []string `json:"names,omitempty"`
+func (r *Runner) EnsureTable(ctx context.Context) error {
+	const query = `
+	CREATE TABLE IF NOT EXISTS _migrations (
+		id TEXT PRIMARY KEY,
+		name TEXT UNIQUE NOT NULL,
+		hash TEXT NOT NULL,
+		applied_at DATETIME NOT NULL
+	);`
+	_, err := r.db.ExecContext(ctx, query)
+	return err
 }
 
-// ImportRequest defines payload options for importing collection schemas.
-type ImportRequest struct {
-	Collections   []ExportedCollection `json:"collections"`
-	DryRun        bool                 `json:"dryRun,omitempty"`
-	DeleteMissing bool                 `json:"deleteMissing,omitempty"`
+func computeHash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
-// ImportSummary reports what was created, updated, deleted, or skipped during import.
-type ImportSummary struct {
-	DryRun  bool     `json:"dryRun"`
-	Created []string `json:"created"`
-	Updated []string `json:"updated"`
-	Deleted []string `json:"deleted"`
-	Skipped []string `json:"skipped"`
-}
-
-// ExportCollectionsHandler exports non-system collections as a JSON bundle.
-func (h *Handler) ExportCollectionsHandler(w http.ResponseWriter, r *http.Request) {
-	var req ExportRequest
-	if r.Body != nil && r.Body != http.NoBody {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
-			h.respondWithError(w, http.StatusBadRequest, "Invalid export request payload")
-			return
-		}
+func (r *Runner) isApplied(ctx context.Context, name string) (string, bool, error) {
+	var hash string
+	err := r.db.QueryRowContext(ctx, `SELECT hash FROM _migrations WHERE name = ?`, name).Scan(&hash)
+	if err == sql.ErrNoRows {
+		return "", false, nil
 	}
-
-	allCols, err := h.Collections.GetAll()
 	if err != nil {
-		log.Printf("Error fetching collections for export: %v", err)
-		h.respondWithError(w, http.StatusInternalServerError, "Failed to retrieve collections")
-		return
+		return "", false, err
+	}
+	return hash, true, nil
+}
+
+func (r *Runner) recordApplied(ctx context.Context, name, hash string) error {
+	id := fmt.Sprintf("mig_%d", time.Now().UnixNano())
+	_, err := r.db.ExecContext(
+		ctx,
+		`INSERT INTO _migrations (id, name, hash, applied_at) VALUES (?, ?, ?, ?)`,
+		id, name, hash, time.Now().UTC().Format(time.RFC3339),
+	)
+	return err
+}
+
+func (r *Runner) loadMigrationFiles() ([]string, error) {
+	if err := os.MkdirAll(r.dir, 0o755); err != nil {
+		return nil, fmt.Errorf("failed to create migrations dir '%s': %w", r.dir, err)
 	}
 
-	idToName := make(map[string]string, len(allCols))
-	for _, c := range allCols {
-		idToName[c.ID] = c.Name
+	entries, err := os.ReadDir(r.dir)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read migrations dir '%s': %w", r.dir, err)
 	}
 
-	selectedSet := make(map[string]bool)
-	for _, n := range req.Names {
-		slug := models.Slugify(strings.TrimSpace(n))
-		if slug != "" {
-			selectedSet[slug] = true
-		}
-	}
-	filterByName := len(selectedSet) > 0
-
-	exported := make([]ExportedCollection, 0)
-	for _, col := range allCols {
-		if col.System {
+	var files []string
+	for _, entry := range entries {
+		if entry.IsDir() {
 			continue
 		}
-		if filterByName && !selectedSet[col.Name] {
-			continue
+		if strings.HasSuffix(entry.Name(), ".sql") || strings.HasSuffix(entry.Name(), ".json") {
+			files = append(files, entry.Name())
 		}
-
-		schema := make([]models.Field, 0, len(col.Schema))
-		for _, f := range col.Schema {
-			fieldCopy := f
-			if fieldCopy.Type == "relation" && fieldCopy.CollectionId != "" {
-				if targetName, ok := idToName[fieldCopy.CollectionId]; ok {
-					fieldCopy.CollectionId = targetName
-				}
-			}
-			schema = append(schema, fieldCopy)
-		}
-
-		rules := make([]models.Rule, 0, len(col.Rules))
-		rules = append(rules, col.Rules...)
-
-		exported = append(exported, ExportedCollection{
-			Name:   col.Name,
-			Schema: schema,
-			Rules:  rules,
-		})
 	}
 
-	bundle := TransferBundle{
-		Version:     transferSchemaVersion,
-		ExportedAt:  time.Now().UTC(),
-		Collections: exported,
-	}
-
-	h.respondWithJSON(w, http.StatusOK, bundle)
+	sort.Strings(files)
+	return files, nil
 }
 
-// ApplyImportBundle validates, sorts by dependency, and applies a collection transfer request.
-func (h *Handler) ApplyImportBundle(req ImportRequest) (*ImportSummary, int, error) {
-	if len(req.Collections) == 0 && !req.DeleteMissing {
-		return nil, http.StatusBadRequest, fmt.Errorf("collections list cannot be empty")
-	}
-
-	normalized, err := normalizeImportCollections(req.Collections)
-	if err != nil {
-		return nil, http.StatusBadRequest, err
-	}
-
-	ordered, err := sortCollectionsByDependency(normalized)
-	if err != nil {
-		return nil, http.StatusBadRequest, err
-	}
-
-	existingCols, err := h.Collections.GetAll()
-	if err != nil {
-		return nil, http.StatusInternalServerError, fmt.Errorf("failed to retrieve existing collections: %w", err)
-	}
-
-	nameToID := make(map[string]string, len(existingCols)+len(ordered))
-	existingByName := make(map[string]models.Collection, len(existingCols))
-	for _, c := range existingCols {
-		existingByName[c.Name] = c
-		nameToID[c.Name] = c.ID
-	}
-
-	summary := &ImportSummary{
-		DryRun:  req.DryRun,
-		Created: []string{},
-		Updated: []string{},
-		Deleted: []string{},
-		Skipped: []string{},
-	}
-
-	importedNames := make(map[string]bool, len(ordered))
-
-	for _, item := range ordered {
-		importedNames[item.Name] = true
-		resolvedSchema := resolveRelationIDs(item.Schema, nameToID)
-
-		if existing, exists := existingByName[item.Name]; exists {
-			if existing.System {
-				summary.Skipped = append(summary.Skipped, item.Name)
-				continue
-			}
-
-			if !req.DryRun {
-				existing.Schema = resolvedSchema
-				existing.Rules = item.Rules
-				existing.Updated = time.Now()
-				updatedCol, err := h.Collections.UpdateCollection(existing)
-				if err != nil {
-					return nil, http.StatusInternalServerError, fmt.Errorf("failed to update collection '%s': %w", item.Name, err)
-				}
-				if sqliteStore, ok := h.Collections.(*store.SQLiteStore); ok {
-					if err := SyncCollectionIndexes(sqliteStore.DB(), *updatedCol); err != nil {
-						return nil, http.StatusInternalServerError, fmt.Errorf("failed to sync indexes for '%s': %w", item.Name, err)
-					}
-				}
-				nameToID[item.Name] = updatedCol.ID
-			}
-			summary.Updated = append(summary.Updated, item.Name)
-		} else {
-			now := time.Now()
-			newID := models.NewID()
-			if !req.DryRun {
-				newCol := models.Collection{
-					ID:      newID,
-					Name:    item.Name,
-					System:  false,
-					Created: now,
-					Updated: now,
-					Schema:  resolvedSchema,
-					Rules:   item.Rules,
-				}
-				createdCol, err := h.Collections.CreateCollection(newCol)
-				if err != nil {
-					if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-						return nil, http.StatusConflict, fmt.Errorf("collection '%s' conflicts with an existing collection", item.Name)
-					}
-					return nil, http.StatusInternalServerError, fmt.Errorf("failed to create collection '%s': %w", item.Name, err)
-				}
-				if sqliteStore, ok := h.Collections.(*store.SQLiteStore); ok {
-					if err := SyncCollectionIndexes(sqliteStore.DB(), *createdCol); err != nil {
-						return nil, http.StatusInternalServerError, fmt.Errorf("failed to sync indexes for '%s': %w", item.Name, err)
-					}
-				}
-				nameToID[item.Name] = createdCol.ID
-			} else {
-				nameToID[item.Name] = newID
-			}
-			summary.Created = append(summary.Created, item.Name)
-		}
-	}
-
-	if req.DeleteMissing {
-		for _, c := range existingCols {
-			if c.System || importedNames[c.Name] {
-				continue
-			}
-			if !req.DryRun {
-				if err := h.Collections.DeleteCollection(c.Name); err != nil && err != sql.ErrNoRows {
-					return nil, http.StatusInternalServerError, fmt.Errorf("failed to delete collection '%s': %w", c.Name, err)
-				}
-			}
-			summary.Deleted = append(summary.Deleted, c.Name)
-		}
-	}
-
-	statusCode := http.StatusOK
-	if !req.DryRun && len(summary.Created) > 0 && len(summary.Updated) == 0 && len(summary.Deleted) == 0 {
-		statusCode = http.StatusCreated
-	}
-
-	return summary, statusCode, nil
-}
-
-// ImportCollectionsHandler validates, orders, and applies imported collection schemas.
-func (h *Handler) ImportCollectionsHandler(w http.ResponseWriter, r *http.Request) {
-	var req ImportRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		h.respondWithError(w, http.StatusBadRequest, "Invalid import request payload")
-		return
-	}
-
-	summary, statusCode, err := h.ApplyImportBundle(req)
-	if err != nil {
-		h.respondWithError(w, statusCode, err.Error())
-		return
-	}
-
-	h.respondWithJSON(w, statusCode, summary)
-}
-
-func resolveRelationIDs(schema []models.Field, nameToID map[string]string) []models.Field {
-	resolved := make([]models.Field, 0, len(schema))
-	for _, f := range schema {
-		fieldCopy := f
-		if fieldCopy.Type == "relation" && fieldCopy.CollectionId != "" {
-			slug := models.Slugify(strings.TrimSpace(fieldCopy.CollectionId))
-			if targetID, ok := nameToID[slug]; ok {
-				fieldCopy.CollectionId = targetID
-			}
-		}
-		resolved = append(resolved, fieldCopy)
-	}
-	return resolved
-}
-
-func normalizeImportCollections(items []ExportedCollection) ([]ExportedCollection, error) {
-	seen := make(map[string]bool, len(items))
-	result := make([]ExportedCollection, 0, len(items))
-
-	for _, item := range items {
-		slug := models.Slugify(strings.TrimSpace(item.Name))
-		if slug == "" {
-			return nil, fmt.Errorf("collection name cannot be empty")
-		}
-		if seen[slug] {
-			return nil, fmt.Errorf("duplicate collection name '%s' in import payload", slug)
-		}
-		seen[slug] = true
-
-		schema := item.Schema
-		if schema == nil {
-			schema = []models.Field{}
-		}
-		rules := item.Rules
-		if rules == nil {
-			rules = []models.Rule{}
-		}
-
-		for i := range schema {
-			if schema[i].Type == "relation" && schema[i].CollectionId != "" {
-				schema[i].CollectionId = strings.TrimSpace(schema[i].CollectionId)
-			}
-		}
-
-		result = append(result, ExportedCollection{
-			Name:   slug,
-			Schema: schema,
-			Rules:  rules,
-		})
-	}
-
-	return result, nil
-}
-
-// sortCollectionsByDependency orders collections so relation targets come before dependents.
-func sortCollectionsByDependency(items []ExportedCollection) ([]ExportedCollection, error) {
-	byName := make(map[string]ExportedCollection, len(items))
-	for _, item := range items {
-		byName[item.Name] = item
-	}
-
-	// state: 0 = unvisited, 1 = visiting (cycle check), 2 = visited
-	state := make(map[string]int, len(items))
-	ordered := make([]ExportedCollection, 0, len(items))
-
-	var visit func(name string) error
-	visit = func(name string) error {
-		switch state[name] {
-		case 1:
-			return fmt.Errorf("circular relation dependency detected involving collection '%s'", name)
-		case 2:
-			return nil
-		}
-
-		col, exists := byName[name]
-		if !exists {
-			return nil
-		}
-
-		state[name] = 1
-		for _, field := range col.Schema {
-			if field.Type == "relation" && field.CollectionId != "" {
-				targetSlug := models.Slugify(field.CollectionId)
-				if _, inBundle := byName[targetSlug]; inBundle && targetSlug != name {
-					if err := visit(targetSlug); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		state[name] = 2
-		ordered = append(ordered, col)
+func (r *Runner) executeSQLFile(ctx context.Context, raw []byte) error {
+	sqlText := strings.TrimSpace(string(raw))
+	if sqlText == "" {
 		return nil
 	}
 
-	for _, item := range items {
-		if err := visit(item.Name); err != nil {
-			return nil, err
-		}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("failed to begin migration tx: %w", err)
 	}
 
-	return ordered, nil
+	if _, err := tx.ExecContext(ctx, sqlText); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("failed executing sql migration: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed committing migration tx: %w", err)
+	}
+	return nil
+}
+
+func (r *Runner) ApplyPending(ctx context.Context, jsonExecutor StepExecutor) (*ApplyReport, error) {
+	if err := r.EnsureTable(ctx); err != nil {
+		return nil, fmt.Errorf("failed to ensure _migrations table: %w", err)
+	}
+
+	files, err := r.loadMigrationFiles()
+	if err != nil {
+		return nil, err
+	}
+
+	report := &ApplyReport{
+		Applied: []string{},
+		Skipped: []string{},
+	}
+
+	for _, fileName := range files {
+		fullPath := filepath.Join(r.dir, fileName)
+		raw, err := os.ReadFile(fullPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read migration file '%s': %w", fileName, err)
+		}
+
+		hash := computeHash(raw)
+		existingHash, applied, err := r.isApplied(ctx, fileName)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check migration status for '%s': %w", fileName, err)
+		}
+
+		if applied {
+			if existingHash != hash {
+				return nil, fmt.Errorf("checksum mismatch for applied migration '%s'", fileName)
+			}
+			report.Skipped = append(report.Skipped, fileName)
+			continue
+		}
+
+		switch {
+		case strings.HasSuffix(fileName, ".sql"):
+			if err := r.executeSQLFile(ctx, raw); err != nil {
+				return nil, fmt.Errorf("migration '%s' failed: %w", fileName, err)
+			}
+		case strings.HasSuffix(fileName, ".json"):
+			if jsonExecutor == nil {
+				return nil, fmt.Errorf("no executor configured for json migration '%s'", fileName)
+			}
+			if err := jsonExecutor(ctx, fileName, raw); err != nil {
+				return nil, fmt.Errorf("migration '%s' failed: %w", fileName, err)
+			}
+		}
+
+		if err := r.recordApplied(ctx, fileName, hash); err != nil {
+			return nil, fmt.Errorf("failed recording applied migration '%s': %w", fileName, err)
+		}
+		report.Applied = append(report.Applied, fileName)
+	}
+
+	return report, nil
 }

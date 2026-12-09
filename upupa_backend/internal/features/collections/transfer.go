@@ -1,3 +1,4 @@
+// upupa_backend/internal/features/collections/transfer.go
 package collections
 
 import (
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"upupa_backend/internal/store"
 	"upupa_backend/pkg/models"
 )
 
@@ -18,6 +20,7 @@ const transferSchemaVersion = "1.0"
 // ExportedCollection represents a portable collection schema definition.
 type ExportedCollection struct {
 	Name   string         `json:"name"`
+	Type   string         `json:"type,omitempty"`
 	Schema []models.Field `json:"schema"`
 	Rules  []models.Rule  `json:"rules"`
 }
@@ -106,6 +109,7 @@ func (h *Handler) ExportCollectionsHandler(w http.ResponseWriter, r *http.Reques
 
 		exported = append(exported, ExportedCollection{
 			Name:   col.Name,
+			Type:   NormalizeCollectionType(col.Type),
 			Schema: schema,
 			Rules:  rules,
 		})
@@ -120,39 +124,27 @@ func (h *Handler) ExportCollectionsHandler(w http.ResponseWriter, r *http.Reques
 	h.respondWithJSON(w, http.StatusOK, bundle)
 }
 
-// ImportCollectionsHandler validates, orders, and applies imported collection schemas.
-func (h *Handler) ImportCollectionsHandler(w http.ResponseWriter, r *http.Request) {
-	var req ImportRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		h.respondWithError(w, http.StatusBadRequest, "Invalid import request payload")
-		return
-	}
-
+// ApplyImportBundle validates, sorts by dependency, and applies a collection transfer request.
+func (h *Handler) ApplyImportBundle(req ImportRequest) (*ImportSummary, int, error) {
 	if len(req.Collections) == 0 && !req.DeleteMissing {
-		h.respondWithError(w, http.StatusBadRequest, "Collections list cannot be empty")
-		return
+		return nil, http.StatusBadRequest, fmt.Errorf("collections list cannot be empty")
 	}
 
 	normalized, err := normalizeImportCollections(req.Collections)
 	if err != nil {
-		h.respondWithError(w, http.StatusBadRequest, err.Error())
-		return
+		return nil, http.StatusBadRequest, err
 	}
 
 	ordered, err := sortCollectionsByDependency(normalized)
 	if err != nil {
-		h.respondWithError(w, http.StatusBadRequest, err.Error())
-		return
+		return nil, http.StatusBadRequest, err
 	}
 
 	existingCols, err := h.Collections.GetAll()
 	if err != nil {
-		log.Printf("Error fetching existing collections for import: %v", err)
-		h.respondWithError(w, http.StatusInternalServerError, "Failed to retrieve existing collections")
-		return
+		return nil, http.StatusInternalServerError, fmt.Errorf("failed to retrieve existing collections: %w", err)
 	}
 
-	// Track collection name -> ID across existing and newly created collections
 	nameToID := make(map[string]string, len(existingCols)+len(ordered))
 	existingByName := make(map[string]models.Collection, len(existingCols))
 	for _, c := range existingCols {
@@ -160,7 +152,7 @@ func (h *Handler) ImportCollectionsHandler(w http.ResponseWriter, r *http.Reques
 		nameToID[c.Name] = c.ID
 	}
 
-	summary := ImportSummary{
+	summary := &ImportSummary{
 		DryRun:  req.DryRun,
 		Created: []string{},
 		Updated: []string{},
@@ -173,6 +165,10 @@ func (h *Handler) ImportCollectionsHandler(w http.ResponseWriter, r *http.Reques
 	for _, item := range ordered {
 		importedNames[item.Name] = true
 		resolvedSchema := resolveRelationIDs(item.Schema, nameToID)
+		colType := NormalizeCollectionType(item.Type)
+		if err := ValidateCollectionType(colType); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
 
 		if existing, exists := existingByName[item.Name]; exists {
 			if existing.System {
@@ -181,14 +177,21 @@ func (h *Handler) ImportCollectionsHandler(w http.ResponseWriter, r *http.Reques
 			}
 
 			if !req.DryRun {
+				existing.Type = colType
 				existing.Schema = resolvedSchema
 				existing.Rules = item.Rules
 				existing.Updated = time.Now()
+				if err := ApplyCollectionTypeDefaults(&existing); err != nil {
+					return nil, http.StatusBadRequest, err
+				}
 				updatedCol, err := h.Collections.UpdateCollection(existing)
 				if err != nil {
-					log.Printf("Error updating collection '%s' during import: %v", item.Name, err)
-					h.respondWithError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to update collection '%s'", item.Name))
-					return
+					return nil, http.StatusInternalServerError, fmt.Errorf("failed to update collection '%s': %w", item.Name, err)
+				}
+				if sqliteStore, ok := h.Collections.(*store.SQLiteStore); ok {
+					if err := SyncCollectionIndexes(sqliteStore.DB(), *updatedCol); err != nil {
+						return nil, http.StatusInternalServerError, fmt.Errorf("failed to sync indexes for '%s': %w", item.Name, err)
+					}
 				}
 				nameToID[item.Name] = updatedCol.ID
 			}
@@ -200,21 +203,27 @@ func (h *Handler) ImportCollectionsHandler(w http.ResponseWriter, r *http.Reques
 				newCol := models.Collection{
 					ID:      newID,
 					Name:    item.Name,
+					Type:    colType,
 					System:  false,
 					Created: now,
 					Updated: now,
 					Schema:  resolvedSchema,
 					Rules:   item.Rules,
 				}
+				if err := ApplyCollectionTypeDefaults(&newCol); err != nil {
+					return nil, http.StatusBadRequest, err
+				}
 				createdCol, err := h.Collections.CreateCollection(newCol)
 				if err != nil {
 					if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-						h.respondWithError(w, http.StatusConflict, fmt.Sprintf("Collection '%s' conflicts with an existing collection", item.Name))
-						return
+						return nil, http.StatusConflict, fmt.Errorf("collection '%s' conflicts with an existing collection", item.Name)
 					}
-					log.Printf("Error creating collection '%s' during import: %v", item.Name, err)
-					h.respondWithError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to create collection '%s'", item.Name))
-					return
+					return nil, http.StatusInternalServerError, fmt.Errorf("failed to create collection '%s': %w", item.Name, err)
+				}
+				if sqliteStore, ok := h.Collections.(*store.SQLiteStore); ok {
+					if err := SyncCollectionIndexes(sqliteStore.DB(), *createdCol); err != nil {
+						return nil, http.StatusInternalServerError, fmt.Errorf("failed to sync indexes for '%s': %w", item.Name, err)
+					}
 				}
 				nameToID[item.Name] = createdCol.ID
 			} else {
@@ -231,9 +240,7 @@ func (h *Handler) ImportCollectionsHandler(w http.ResponseWriter, r *http.Reques
 			}
 			if !req.DryRun {
 				if err := h.Collections.DeleteCollection(c.Name); err != nil && err != sql.ErrNoRows {
-					log.Printf("Error deleting missing collection '%s' during import: %v", c.Name, err)
-					h.respondWithError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to delete collection '%s'", c.Name))
-					return
+					return nil, http.StatusInternalServerError, fmt.Errorf("failed to delete collection '%s': %w", c.Name, err)
 				}
 			}
 			summary.Deleted = append(summary.Deleted, c.Name)
@@ -243,6 +250,23 @@ func (h *Handler) ImportCollectionsHandler(w http.ResponseWriter, r *http.Reques
 	statusCode := http.StatusOK
 	if !req.DryRun && len(summary.Created) > 0 && len(summary.Updated) == 0 && len(summary.Deleted) == 0 {
 		statusCode = http.StatusCreated
+	}
+
+	return summary, statusCode, nil
+}
+
+// ImportCollectionsHandler validates, orders, and applies imported collection schemas.
+func (h *Handler) ImportCollectionsHandler(w http.ResponseWriter, r *http.Request) {
+	var req ImportRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.respondWithError(w, http.StatusBadRequest, "Invalid import request payload")
+		return
+	}
+
+	summary, statusCode, err := h.ApplyImportBundle(req)
+	if err != nil {
+		h.respondWithError(w, statusCode, err.Error())
+		return
 	}
 
 	h.respondWithJSON(w, statusCode, summary)
@@ -277,6 +301,11 @@ func normalizeImportCollections(items []ExportedCollection) ([]ExportedCollectio
 		}
 		seen[slug] = true
 
+		colType := NormalizeCollectionType(item.Type)
+		if err := ValidateCollectionType(colType); err != nil {
+			return nil, err
+		}
+
 		schema := item.Schema
 		if schema == nil {
 			schema = []models.Field{}
@@ -294,6 +323,7 @@ func normalizeImportCollections(items []ExportedCollection) ([]ExportedCollectio
 
 		result = append(result, ExportedCollection{
 			Name:   slug,
+			Type:   colType,
 			Schema: schema,
 			Rules:  rules,
 		})

@@ -25,7 +25,10 @@ class CollectionSchemaScreen extends StatefulWidget {
 
 class _CollectionSchemaScreenState extends State<CollectionSchemaScreen>
     with SingleTickerProviderStateMixin {
+  static const List<String> _collectionTypes = ['base', 'auth', 'view'];
+
   late TabController _tabController;
+  late String _collectionType;
   late List<Field> _fields;
   late List<CollectionIndex> _indexes;
   late CollectionService _service;
@@ -39,8 +42,14 @@ class _CollectionSchemaScreenState extends State<CollectionSchemaScreen>
     _tabController.addListener(() {
       if (mounted) setState(() {});
     });
+    final initialType = widget.collection.type.trim().toLowerCase();
+    _collectionType = _collectionTypes.contains(initialType)
+        ? initialType
+        : 'base';
     _fields = List.from(widget.collection.schema);
-    _indexes = List.from(widget.collection.indexes);
+    _indexes = _collectionType == 'view'
+        ? []
+        : List.from(widget.collection.indexes);
     _service = CollectionService(widget.collection.name);
     _loadCollections();
   }
@@ -61,6 +70,28 @@ class _CollectionSchemaScreenState extends State<CollectionSchemaScreen>
     } catch (e) {
       log('Error loading collections for schema: $e');
     }
+  }
+
+  void _ensureAuthDefaultFields() {
+    final existingNames = _fields.map((f) => f.name).toSet();
+    if (!existingNames.contains('email')) {
+      _fields.add(Field(name: 'email', type: 'string', required: true));
+    }
+    if (!existingNames.contains('passwordHash')) {
+      _fields.add(Field(name: 'passwordHash', type: 'string', required: true));
+    }
+  }
+
+  void _onCollectionTypeChanged(String? newType) {
+    if (newType == null || newType == _collectionType) return;
+    setState(() {
+      _collectionType = newType;
+      if (_collectionType == 'auth') {
+        _ensureAuthDefaultFields();
+      } else if (_collectionType == 'view') {
+        _indexes = [];
+      }
+    });
   }
 
   void _onFieldAdded(Field newField) {
@@ -142,6 +173,18 @@ class _CollectionSchemaScreenState extends State<CollectionSchemaScreen>
   }
 
   void _showAddIndexDialog() {
+    if (_collectionType == 'view') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'View collections are read-only and do not support indexes.',
+          ),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
     final availableFieldNames = _fields.map((f) => f.name).toList();
     if (availableFieldNames.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -268,13 +311,22 @@ class _CollectionSchemaScreenState extends State<CollectionSchemaScreen>
     });
 
     try {
+      if (_collectionType == 'auth') {
+        _ensureAuthDefaultFields();
+      } else if (_collectionType == 'view') {
+        _indexes = [];
+      }
+
+      await _service.updateCollectionType(_collectionType);
       await _service.updateCollectionSchema(_fields);
       await _service.updateCollectionIndexes(_indexes);
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Schema and indexes updated successfully!'),
+          content: Text(
+            'Collection type, schema, and indexes updated successfully!',
+          ),
           backgroundColor: Colors.green,
         ),
       );
@@ -294,20 +346,88 @@ class _CollectionSchemaScreenState extends State<CollectionSchemaScreen>
     }
   }
 
+  Widget _buildTypeSelectorHeader() {
+    String helperText;
+    switch (_collectionType) {
+      case 'auth':
+        helperText = 'Auth collection: includes email and passwordHash fields.';
+        break;
+      case 'view':
+        helperText =
+            'View collection: read-only records; write operations and indexes are disabled.';
+        break;
+      default:
+        helperText =
+            'Base collection: standard structured records and indexes.';
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      color: Theme.of(
+        context,
+      ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                'Collection Type:',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(width: 12),
+              DropdownButton<String>(
+                value: _collectionType,
+                items: _collectionTypes
+                    .map(
+                      (t) => DropdownMenuItem<String>(
+                        value: t,
+                        child: Text(t.toUpperCase()),
+                      ),
+                    )
+                    .toList(),
+                onChanged: _isSaving ? null : _onCollectionTypeChanged,
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(helperText, style: Theme.of(context).textTheme.bodySmall),
+        ],
+      ),
+    );
+  }
+
   Widget _buildFieldsTab() {
-    return ListView.builder(
-      itemCount: _fields.length,
-      itemBuilder: (context, index) {
-        final field = _fields[index];
-        return SchemaFieldTile(
-          field: field,
-          onDelete: () => _deleteField(index),
-        );
-      },
+    return Column(
+      children: [
+        _buildTypeSelectorHeader(),
+        Expanded(
+          child: ListView.builder(
+            itemCount: _fields.length,
+            itemBuilder: (context, index) {
+              final field = _fields[index];
+              return SchemaFieldTile(
+                field: field,
+                onDelete: () => _deleteField(index),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
   Widget _buildIndexesTab() {
+    if (_collectionType == 'view') {
+      return const Center(
+        child: Text(
+          'View collections are read-only and do not use indexes.',
+          style: TextStyle(fontStyle: FontStyle.italic),
+        ),
+      );
+    }
+
     if (_indexes.isEmpty) {
       return const Center(
         child: Text(
@@ -342,6 +462,9 @@ class _CollectionSchemaScreenState extends State<CollectionSchemaScreen>
   @override
   Widget build(BuildContext context) {
     final isIndexesTab = _tabController.index == 1;
+    final showFab =
+        !widget.collection.system &&
+        !(isIndexesTab && _collectionType == 'view');
 
     return Scaffold(
       appBar: AppBar(
@@ -387,15 +510,15 @@ class _CollectionSchemaScreenState extends State<CollectionSchemaScreen>
               controller: _tabController,
               children: [_buildFieldsTab(), _buildIndexesTab()],
             ),
-      floatingActionButton: widget.collection.system
-          ? null
-          : FloatingActionButton(
+      floatingActionButton: showFab
+          ? FloatingActionButton(
               onPressed: isIndexesTab
                   ? _showAddIndexDialog
                   : _showAddFieldDialog,
               tooltip: isIndexesTab ? 'Add Index' : 'Add Field',
               child: const Icon(Icons.add),
-            ),
+            )
+          : null,
     );
   }
 }
