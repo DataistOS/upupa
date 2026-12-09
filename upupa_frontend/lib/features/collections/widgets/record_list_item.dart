@@ -10,6 +10,7 @@ class RecordListItem extends StatelessWidget {
   final Record record;
   final RecordActionCallback onEditTap;
   final RecordActionCallback onDeleteTap;
+  final String baseUrl;
 
   const RecordListItem({
     super.key,
@@ -17,6 +18,7 @@ class RecordListItem extends StatelessWidget {
     required this.record,
     required this.onEditTap,
     required this.onDeleteTap,
+    this.baseUrl = 'http://127.0.0.1:8090/api/v1',
   });
 
   String safeToString(dynamic value, String defaultValue) {
@@ -26,6 +28,41 @@ class RecordListItem extends StatelessWidget {
     if (value is bool) return value ? 'True' : 'False';
     if (value is DateTime) return value.toString().split(' ').first;
     return defaultValue;
+  }
+
+  bool _isImageFile(String pathOrName) {
+    final lower = pathOrName.toLowerCase().split('?').first;
+    return lower.endsWith('.png') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.gif') ||
+        lower.endsWith('.webp');
+  }
+
+  String? _findFirstImageFilename() {
+    for (final field in collection.schema) {
+      if (field.type == 'file') {
+        final raw = record.data[field.name];
+        if (raw is String && raw.isNotEmpty && _isImageFile(raw)) {
+          return raw;
+        }
+        if (raw is List && raw.isNotEmpty) {
+          final first = raw.first;
+          if (first is String && first.isNotEmpty && _isImageFile(first)) {
+            return first;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  String _thumbUrl(String file) {
+    final cleanBase = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+    final cleanFile = file.startsWith('/') ? file.substring(1) : file;
+    return '$cleanBase/files/$cleanFile?w=96&h=96';
   }
 
   @override
@@ -71,7 +108,22 @@ class RecordListItem extends StatelessWidget {
           )
         : 'Record ID: ${record.id.substring(0, 8)}...';
 
+    final imageFile = _findFirstImageFilename();
+
     return ListTile(
+      leading: imageFile != null
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: Image.network(
+                _thumbUrl(imageFile),
+                width: 48,
+                height: 48,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) =>
+                    const Icon(Icons.image_not_supported),
+              ),
+            )
+          : null,
       title: Text(
         titleValue,
         style: const TextStyle(fontWeight: FontWeight.bold),

@@ -75,7 +75,6 @@ func (h *BackupHandler) DownloadBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *BackupHandler) RestoreBackup(w http.ResponseWriter, r *http.Request) {
-	// محدودیت حجم آپلود فایل بکاپ به ۵۱۲ مگابایت
 	r.Body = http.MaxBytesReader(w, r.Body, 512<<20)
 
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
@@ -122,7 +121,6 @@ func (h *BackupHandler) RestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ساخت نسخه پشتیبان اضطراری پیش از جایگزینی
 	safetyBackupPath := h.dbPath + ".pre_restore.bak"
 	if _, err := os.Stat(h.dbPath); err == nil {
 		if err := os.WriteFile(safetyBackupPath, mustReadFile(h.dbPath), 0o644); err != nil {

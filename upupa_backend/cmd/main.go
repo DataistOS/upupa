@@ -247,7 +247,7 @@ func main() {
 		r.Post("/collections/export", collectionHandler.ExportCollectionsHandler)
 		r.Post("/collections/import", collectionHandler.ImportCollectionsHandler)
 
-        r.Post("/backup/restore", backupHandler.RestoreBackup)
+		r.Post("/backup/restore", backupHandler.RestoreBackup)
 
 		realtime.RegisterRoutes(r)
 
