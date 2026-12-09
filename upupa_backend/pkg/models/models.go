@@ -25,6 +25,12 @@ type Rule struct {
 	Enabled   bool   `json:"enabled"`
 }
 
+type Index struct {
+	Name   string   `json:"name"`
+	Fields []string `json:"fields"`
+	Unique bool     `json:"unique"`
+}
+
 type Collection struct {
 	ID          string    `json:"id"`
 	Name        string    `json:"name"`
@@ -33,6 +39,7 @@ type Collection struct {
 	Updated     time.Time `json:"updated"`
 	Schema      []Field   `json:"schema"`
 	Rules       []Rule    `json:"rules"`
+	Indexes     []Index   `json:"indexes,omitempty"`
 	RecordCount int       `json:"recordCount"`
 }
 

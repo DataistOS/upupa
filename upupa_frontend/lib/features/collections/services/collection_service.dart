@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/record.dart';
 import '../models/collection.dart';
+import '../models/collection_index.dart';
 import '../models/field.dart';
 import '../models/rule.dart';
 import '../../auth/services/auth_service.dart';
@@ -139,6 +140,32 @@ class CollectionService {
       } else {
         throw Exception(
           'Failed to update schema. Status: ${response.statusCode}, Body: ${response.body}',
+        );
+      }
+    } catch (e) {
+      throw Exception('Failed to connect to API: $e');
+    }
+  }
+
+  Future<Collection> updateCollectionIndexes(
+    List<CollectionIndex> indexes,
+  ) async {
+    final uri = Uri.parse('$_baseUrl/collections/$collectionName');
+
+    try {
+      final response = await http.patch(
+        uri,
+        headers: _getHeaders(),
+        body: json.encode({'indexes': indexes.map((i) => i.toJson()).toList()}),
+      );
+
+      if (response.statusCode == 200) {
+        return Collection.fromJson(json.decode(response.body));
+      } else if (response.statusCode == 404) {
+        throw Exception('Collection not found for indexes update.');
+      } else {
+        throw Exception(
+          'Failed to update indexes. Status: ${response.statusCode}, Body: ${response.body}',
         );
       }
     } catch (e) {

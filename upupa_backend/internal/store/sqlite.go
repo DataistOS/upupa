@@ -1,9 +1,11 @@
+// upupa_backend/internal/store/sqlite.go
 package store
 
 import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"upupa_backend/pkg/models"
@@ -30,6 +32,59 @@ func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
 	return &SQLiteStore{db: db}, nil
 }
 
+func (s *SQLiteStore) DB() *sql.DB {
+	return s.db
+}
+
+func (s *SQLiteStore) ensureCollectionsIndexesColumn() error {
+	rows, err := s.db.Query(`PRAGMA table_info(collections)`)
+	if err != nil {
+		return fmt.Errorf("failed to inspect collections table: %w", err)
+	}
+	defer rows.Close()
+
+	hasIndexesCol := false
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull int
+		var dfltValue sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); err != nil {
+			return err
+		}
+		if name == "indexes" {
+			hasIndexesCol = true
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	if !hasIndexesCol {
+		if _, err := s.db.Exec(`ALTER TABLE collections ADD COLUMN indexes TEXT NOT NULL DEFAULT '[]'`); err != nil {
+			return fmt.Errorf("failed to add indexes column to collections table: %w", err)
+		}
+	}
+	return nil
+}
+
+func unmarshalCollectionIndexes(raw []byte, target *[]models.Index) error {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		*target = []models.Index{}
+		return nil
+	}
+	if err := json.Unmarshal(raw, target); err != nil {
+		return fmt.Errorf("failed to unmarshal indexes: %w", err)
+	}
+	if *target == nil {
+		*target = []models.Index{}
+	}
+	return nil
+}
+
 func (s *SQLiteStore) InitSchema() error {
 	const collectionsSchema = `
     CREATE TABLE IF NOT EXISTS collections (
@@ -38,6 +93,7 @@ func (s *SQLiteStore) InitSchema() error {
        system BOOLEAN NOT NULL,
        schema TEXT NOT NULL,
        rules TEXT NOT NULL,
+       indexes TEXT NOT NULL DEFAULT '[]',
        created DATETIME NOT NULL,
        updated DATETIME NOT NULL
     );`
@@ -55,6 +111,9 @@ func (s *SQLiteStore) InitSchema() error {
 	if _, err := s.db.Exec(collectionsSchema); err != nil {
 		return fmt.Errorf("failed to create collections table: %w", err)
 	}
+	if err := s.ensureCollectionsIndexesColumn(); err != nil {
+		return err
+	}
 	if _, err := s.db.Exec(recordsSchema); err != nil {
 		return fmt.Errorf("failed to create records table: %w", err)
 	}
@@ -69,9 +128,13 @@ func (s *SQLiteStore) InitSchema() error {
 func (s *SQLiteStore) CreateCollection(col models.Collection) (*models.Collection, error) {
 	schemaJSON, _ := json.Marshal(col.Schema)
 	rulesJSON, _ := json.Marshal(col.Rules)
+	if col.Indexes == nil {
+		col.Indexes = []models.Index{}
+	}
+	indexesJSON, _ := json.Marshal(col.Indexes)
 
-	query := `INSERT INTO collections (id, name, system, schema, rules, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)`
-	_, err := s.db.Exec(query, col.ID, col.Name, col.System, schemaJSON, rulesJSON, col.Created.Format(time.RFC3339), col.Updated.Format(time.RFC3339))
+	query := `INSERT INTO collections (id, name, system, schema, rules, indexes, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+	_, err := s.db.Exec(query, col.ID, col.Name, col.System, schemaJSON, rulesJSON, indexesJSON, col.Created.Format(time.RFC3339), col.Updated.Format(time.RFC3339))
 	if err != nil {
 		return nil, err
 	}
@@ -80,15 +143,16 @@ func (s *SQLiteStore) CreateCollection(col models.Collection) (*models.Collectio
 }
 
 func (s *SQLiteStore) GetByName(name string) (*models.Collection, error) {
-	query := `SELECT id, name, system, schema, rules, created, updated FROM collections WHERE name = ?`
+	query := `SELECT id, name, system, schema, rules, indexes, created, updated FROM collections WHERE name = ?`
 	row := s.db.QueryRow(query, name)
 
 	var col models.Collection
 	var schemaJSON []byte
 	var rulesJSON []byte
+	var indexesJSON []byte
 	var created, updated string
 
-	err := row.Scan(&col.ID, &col.Name, &col.System, &schemaJSON, &rulesJSON, &created, &updated)
+	err := row.Scan(&col.ID, &col.Name, &col.System, &schemaJSON, &rulesJSON, &indexesJSON, &created, &updated)
 	if err != nil {
 		return nil, err
 	}
@@ -99,6 +163,9 @@ func (s *SQLiteStore) GetByName(name string) (*models.Collection, error) {
 	if err := json.Unmarshal(rulesJSON, &col.Rules); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal rules: %w", err)
 	}
+	if err := unmarshalCollectionIndexes(indexesJSON, &col.Indexes); err != nil {
+		return nil, err
+	}
 
 	col.Created, _ = time.Parse(time.RFC3339, created)
 	col.Updated, _ = time.Parse(time.RFC3339, updated)
@@ -107,7 +174,7 @@ func (s *SQLiteStore) GetByName(name string) (*models.Collection, error) {
 }
 
 func (s *SQLiteStore) GetAll() ([]models.Collection, error) {
-	query := `SELECT id, name, system, schema, rules, created, updated FROM collections ORDER BY created ASC`
+	query := `SELECT id, name, system, schema, rules, indexes, created, updated FROM collections ORDER BY created ASC`
 	rows, err := s.db.Query(query)
 	if err != nil {
 		return nil, err
@@ -119,9 +186,10 @@ func (s *SQLiteStore) GetAll() ([]models.Collection, error) {
 		var col models.Collection
 		var schemaJSON []byte
 		var rulesJSON []byte
+		var indexesJSON []byte
 		var created, updated string
 
-		if err := rows.Scan(&col.ID, &col.Name, &col.System, &schemaJSON, &rulesJSON, &created, &updated); err != nil {
+		if err := rows.Scan(&col.ID, &col.Name, &col.System, &schemaJSON, &rulesJSON, &indexesJSON, &created, &updated); err != nil {
 			return nil, err
 		}
 
@@ -130,6 +198,9 @@ func (s *SQLiteStore) GetAll() ([]models.Collection, error) {
 		}
 		if err := json.Unmarshal(rulesJSON, &col.Rules); err != nil {
 			return nil, fmt.Errorf("failed to unmarshal rules: %w", err)
+		}
+		if err := unmarshalCollectionIndexes(indexesJSON, &col.Indexes); err != nil {
+			return nil, err
 		}
 
 		col.Created, _ = time.Parse(time.RFC3339, created)
@@ -149,9 +220,13 @@ func (s *SQLiteStore) UpdateCollection(col models.Collection) (*models.Collectio
 	col.Updated = time.Now()
 	schemaJSON, _ := json.Marshal(col.Schema)
 	rulesJSON, _ := json.Marshal(col.Rules)
+	if col.Indexes == nil {
+		col.Indexes = []models.Index{}
+	}
+	indexesJSON, _ := json.Marshal(col.Indexes)
 
-	query := `UPDATE collections SET name = ?, schema = ?, rules = ?, updated = ? WHERE id = ?`
-	res, err := s.db.Exec(query, col.Name, schemaJSON, rulesJSON, col.Updated.Format(time.RFC3339), col.ID)
+	query := `UPDATE collections SET name = ?, schema = ?, rules = ?, indexes = ?, updated = ? WHERE id = ?`
+	res, err := s.db.Exec(query, col.Name, schemaJSON, rulesJSON, indexesJSON, col.Updated.Format(time.RFC3339), col.ID)
 	if err != nil {
 		return nil, err
 	}

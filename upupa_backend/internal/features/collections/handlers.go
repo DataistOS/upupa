@@ -75,6 +75,14 @@ func (h *Handler) CreateCollectionHandler(w http.ResponseWriter, r *http.Request
 	if req.Rules == nil {
 		req.Rules = []models.Rule{}
 	}
+	if req.Indexes == nil {
+		req.Indexes = []models.Index{}
+	}
+
+	if err := ValidateCollectionIndexes(req); err != nil {
+		h.respondWithError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	collection, err := h.Collections.CreateCollection(req)
 	if err != nil {
@@ -85,6 +93,14 @@ func (h *Handler) CreateCollectionHandler(w http.ResponseWriter, r *http.Request
 		log.Printf("Error creating collection: %v", err)
 		h.respondWithError(w, http.StatusInternalServerError, "Failed to create collection")
 		return
+	}
+
+	if sqliteStore, ok := h.Collections.(*store.SQLiteStore); ok {
+		if err := SyncCollectionIndexes(sqliteStore.DB(), *collection); err != nil {
+			log.Printf("Error syncing indexes for new collection '%s': %v", collection.Name, err)
+			h.respondWithError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to create collection indexes: %v", err))
+			return
+		}
 	}
 
 	h.respondWithJSON(w, http.StatusCreated, collection)
@@ -151,6 +167,14 @@ func (h *Handler) UpdateCollectionHandler(w http.ResponseWriter, r *http.Request
 	if req.Rules != nil {
 		col.Rules = req.Rules
 	}
+	if req.Indexes != nil {
+		col.Indexes = req.Indexes
+	}
+
+	if err := ValidateCollectionIndexes(*col); err != nil {
+		h.respondWithError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	updatedCol, err := h.Collections.UpdateCollection(*col)
 	if err != nil {
@@ -161,6 +185,14 @@ func (h *Handler) UpdateCollectionHandler(w http.ResponseWriter, r *http.Request
 		log.Printf("Error updating collection: %v", err)
 		h.respondWithError(w, http.StatusInternalServerError, "Failed to update collection")
 		return
+	}
+
+	if sqliteStore, ok := h.Collections.(*store.SQLiteStore); ok {
+		if err := SyncCollectionIndexes(sqliteStore.DB(), *updatedCol); err != nil {
+			log.Printf("Error syncing indexes for collection '%s': %v", updatedCol.Name, err)
+			h.respondWithError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to sync collection indexes: %v", err))
+			return
+		}
 	}
 
 	h.respondWithJSON(w, http.StatusOK, updatedCol)
@@ -182,6 +214,12 @@ func (h *Handler) DeleteCollectionHandler(w http.ResponseWriter, r *http.Request
 	if col.System {
 		h.respondWithError(w, http.StatusForbidden, "Cannot delete system collection")
 		return
+	}
+
+	if sqliteStore, ok := h.Collections.(*store.SQLiteStore); ok {
+		if err := DropCollectionIndexes(sqliteStore.DB(), col.ID); err != nil {
+			log.Printf("Warning: Failed to drop indexes for collection '%s': %v", col.Name, err)
+		}
 	}
 
 	err = h.Collections.DeleteCollection(name)
@@ -243,7 +281,7 @@ func (h *Handler) validateRelations(col models.Collection, data map[string]inter
 	return nil
 }
 
-func (h *Handler) validateRecordData(col models.Collection, data map[string]interface{}) error {
+func (h *Handler) validateRecordData(col models.Collection, data map[string]interface{}, excludeRecordID string) error {
 	for _, field := range col.Schema {
 		f := fields.SchemaField{
 			ID:       "",
@@ -266,6 +304,12 @@ func (h *Handler) validateRecordData(col models.Collection, data map[string]inte
 
 	if err := h.validateRelations(col, data); err != nil {
 		return err
+	}
+
+	if sqliteStore, ok := h.Collections.(*store.SQLiteStore); ok {
+		if err := CheckUniqueIndexes(sqliteStore.DB(), col, data, excludeRecordID); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -363,7 +407,7 @@ func (h *Handler) CreateRecordHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.validateRecordData(*col, data); err != nil {
+	if err := h.validateRecordData(*col, data, ""); err != nil {
 		h.respondWithError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -541,7 +585,7 @@ func (h *Handler) UpdateRecordHandler(w http.ResponseWriter, r *http.Request) {
 		mergedData[k] = v
 	}
 
-	if err := h.validateRecordData(*col, mergedData); err != nil {
+	if err := h.validateRecordData(*col, mergedData, record.ID); err != nil {
 		h.respondWithError(w, http.StatusBadRequest, err.Error())
 		return
 	}
