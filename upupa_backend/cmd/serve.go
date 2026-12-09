@@ -9,6 +9,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var preServeHook func() error
+
 func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 	var httpAddr string
 	var showVersion bool
@@ -25,6 +27,12 @@ func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 
 			if httpAddr == "" {
 				httpAddr = "127.0.0.1:8090"
+			}
+
+			if preServeHook != nil {
+				if err := preServeHook(); err != nil {
+					return err
+				}
 			}
 
 			fmt.Printf("Server starting on http://%s...\n", httpAddr)

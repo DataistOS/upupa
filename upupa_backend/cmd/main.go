@@ -2,8 +2,10 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"log"
@@ -16,6 +18,7 @@ import (
 	"upupa_backend/internal/features/backup"
 	"upupa_backend/internal/features/collections"
 	"upupa_backend/internal/features/logs"
+	"upupa_backend/internal/features/migrations"
 	"upupa_backend/internal/features/profile"
 	"upupa_backend/internal/features/realtime"
 	"upupa_backend/internal/features/storage"
@@ -30,6 +33,7 @@ import (
 var webAssets embed.FS
 
 const DB_FILE = "storage/upupa_backend.db"
+const MIGRATIONS_DIR = "storage/migrations"
 
 var Version = "(untracked)"
 
@@ -86,6 +90,25 @@ func main() {
 	storageHandler := storage.NewHandler(dbStore)
 	mediaSyncHandler := storage.NewMediaSyncHandler(dbStore)
 	collectionHandler := collections.NewHandler(dbStore, dbStore, dbStore)
+
+	migrationRunner := migrations.NewRunner(dbStore.DB(), MIGRATIONS_DIR)
+	preServeHook = func() error {
+		report, err := migrationRunner.ApplyPending(context.Background(), func(_ context.Context, fileName string, raw []byte) error {
+			var importReq collections.ImportRequest
+			if err := json.Unmarshal(raw, &importReq); err != nil {
+				return fmt.Errorf("invalid json in migration '%s': %w", fileName, err)
+			}
+			_, _, err := collectionHandler.ApplyImportBundle(importReq)
+			return err
+		})
+		if err != nil {
+			return fmt.Errorf("migration engine failed: %w", err)
+		}
+		if len(report.Applied) > 0 {
+			log.Printf("Applied migrations: %s", strings.Join(report.Applied, ", "))
+		}
+		return nil
+	}
 
 	backupHandler := backup.NewHandler(DB_FILE)
 
