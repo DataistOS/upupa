@@ -9,9 +9,12 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"upupa_backend/internal/features/auth"
@@ -36,6 +39,98 @@ const DB_FILE = "storage/upupa_backend.db"
 const MIGRATIONS_DIR = "storage/migrations"
 
 var Version = "(untracked)"
+
+type clientBucket struct {
+	count       int
+	windowStart time.Time
+}
+
+func rateLimitMiddleware(maxRequests int, window time.Duration) func(http.Handler) http.Handler {
+	var mu sync.Mutex
+	clients := make(map[string]*clientBucket)
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ip := r.RemoteAddr
+			if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && host != "" {
+				ip = host
+			}
+			if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+				parts := strings.Split(xff, ",")
+				if first := strings.TrimSpace(parts[0]); first != "" {
+					ip = first
+				}
+			}
+
+			now := time.Now()
+			mu.Lock()
+			bucket, exists := clients[ip]
+			if !exists || now.Sub(bucket.windowStart) >= window {
+				bucket = &clientBucket{
+					count:       1,
+					windowStart: now,
+				}
+				clients[ip] = bucket
+				mu.Unlock()
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			if bucket.count >= maxRequests {
+				retryAfter := int(window.Seconds())
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+				w.WriteHeader(http.StatusTooManyRequests)
+				_ = json.NewEncoder(w).Encode(map[string]string{
+					"error": "Rate limit exceeded. Please try again later.",
+				})
+				return
+			}
+
+			bucket.count++
+			mu.Unlock()
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func corsMiddleware() func(http.Handler) http.Handler {
+	allowedEnv := strings.TrimSpace(os.Getenv("UPUPA_CORS_ORIGINS"))
+	allowAll := allowedEnv == "" || allowedEnv == "*"
+	allowedSet := make(map[string]bool)
+	if !allowAll {
+		for _, origin := range strings.Split(allowedEnv, ",") {
+			trimmed := strings.TrimSpace(origin)
+			if trimmed != "" {
+				allowedSet[trimmed] = true
+			}
+		}
+	}
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			if allowAll {
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+			} else if origin != "" && allowedSet[origin] {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Vary", "Origin")
+			}
+
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
+			w.Header().Set("Access-Control-Expose-Headers", "X-Total-Count, X-Total-Pages, X-Page, X-Per-Page")
+
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	}
+}
 
 func main() {
 	log.Println("Initializing database...")
@@ -116,22 +211,8 @@ func main() {
 
 	router.Use(middleware.Logger)
 	router.Use(middleware.Recoverer)
-
-	router.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
-
-			if r.Method == "OPTIONS" {
-				w.WriteHeader(http.StatusOK)
-				return
-			}
-
-			next.ServeHTTP(w, r)
-		})
-	})
-
+	router.Use(corsMiddleware())
+	router.Use(rateLimitMiddleware(120, time.Minute))
 	router.Use(logs.RequestLoggerMiddleware(dbStore, fileLogger))
 
 	router.Get("/health", collectionHandler.HealthCheck)

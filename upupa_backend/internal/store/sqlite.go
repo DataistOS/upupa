@@ -1,3 +1,4 @@
+// upupa_backend/internal/store/sqlite.go
 package store
 
 import (
@@ -362,6 +363,27 @@ func (s *SQLiteStore) DeleteRecord(collectionID, recordID string) error {
 		return sql.ErrNoRows
 	}
 	return nil
+}
+
+func (s *SQLiteStore) CountRecords(collectionID string, opts ListOptions) (int, error) {
+	whereClause, filterArgs, err := opts.ParseFilter()
+	if err != nil {
+		return 0, fmt.Errorf("failed to parse filter: %w", err)
+	}
+
+	query := `SELECT COUNT(*) FROM records WHERE collection_id = ?`
+	args := []interface{}{collectionID}
+
+	if whereClause != "" {
+		query += fmt.Sprintf(` AND (%s)`, whereClause)
+		args = append(args, filterArgs...)
+	}
+
+	var total int
+	if err := s.db.QueryRow(query, args...).Scan(&total); err != nil {
+		return 0, err
+	}
+	return total, nil
 }
 
 func (s *SQLiteStore) ListRecords(collectionID string, opts ListOptions) ([]models.Record, error) {

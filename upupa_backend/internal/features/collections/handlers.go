@@ -498,6 +498,21 @@ func (h *Handler) ListRecordsHandler(w http.ResponseWriter, r *http.Request) {
 		Filter:  filter,
 	}
 
+	if _, _, err := opts.ParseFilter(); err != nil {
+		h.respondWithError(w, http.StatusBadRequest, fmt.Sprintf("Invalid filter expression: %v", err))
+		return
+	}
+
+	if sqliteStore, ok := h.Collections.(*store.SQLiteStore); ok {
+		if totalItems, err := sqliteStore.CountRecords(col.ID, opts); err == nil {
+			meta := opts.BuildPaginationMeta(totalItems)
+			w.Header().Set("X-Total-Count", strconv.Itoa(meta.TotalItems))
+			w.Header().Set("X-Total-Pages", strconv.Itoa(meta.TotalPages))
+			w.Header().Set("X-Page", strconv.Itoa(meta.Page))
+			w.Header().Set("X-Per-Page", strconv.Itoa(meta.PerPage))
+		}
+	}
+
 	records, err := h.Records.ListRecords(col.ID, opts)
 	if err != nil {
 		log.Printf("Error listing records: %v", err)

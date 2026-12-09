@@ -90,7 +90,6 @@ func (h *Handler) BatchRecordsHandler(w http.ResponseWriter, r *http.Request) {
 	authHeader := r.Header.Get("Authorization")
 	isAuthenticated := authHeader != "" && strings.HasPrefix(authHeader, "Bearer ")
 
-	// در صورت atomic بودن، ابتدا تمام عملیات‌ها را اعتبارسنجی می‌کنیم تا خطاهای اولیه سریع شناسایی شوند
 	if req.Atomic {
 		for i, op := range req.Operations {
 			if err := h.validateSingleBatchOp(*col, op, isAuthenticated); err != nil {
