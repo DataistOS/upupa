@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"upupa_backend/internal/store"
 
@@ -22,11 +25,22 @@ import (
 const (
 	uploadDir         = "./storage/uploads"
 	maxUploadFileSize = 10 << 20 // 10 MiB
+	thumbCacheTTL     = 15 * time.Minute
+	maxThumbCacheSize = 128
 )
+
+type cachedImageEntry struct {
+	data        []byte
+	contentType string
+	expiresAt   time.Time
+}
 
 type Handler struct {
 	dbStore  *store.SQLiteStore
 	provider Provider
+
+	cacheMu    sync.RWMutex
+	thumbCache map[string]cachedImageEntry
 }
 
 func NewHandler(dbStore *store.SQLiteStore) *Handler {
@@ -36,8 +50,9 @@ func NewHandler(dbStore *store.SQLiteStore) *Handler {
 		prov = NewLocalProvider(uploadDir)
 	}
 	return &Handler{
-		dbStore:  dbStore,
-		provider: prov,
+		dbStore:    dbStore,
+		provider:   prov,
+		thumbCache: make(map[string]cachedImageEntry),
 	}
 }
 
@@ -46,8 +61,9 @@ func NewHandlerWithProvider(dbStore *store.SQLiteStore, provider Provider) *Hand
 		provider = NewLocalProvider(uploadDir)
 	}
 	return &Handler{
-		dbStore:  dbStore,
-		provider: provider,
+		dbStore:    dbStore,
+		provider:   provider,
+		thumbCache: make(map[string]cachedImageEntry),
 	}
 }
 
@@ -91,6 +107,61 @@ func parseImageTransformQuery(r *http.Request) (ImageTransformOptions, bool, err
 		Height:  height,
 		Quality: 85,
 	}, hasTransform, nil
+}
+
+func (h *Handler) getCachedTransform(cacheKey string) ([]byte, string, bool) {
+	now := time.Now()
+	h.cacheMu.RLock()
+	entry, ok := h.thumbCache[cacheKey]
+	h.cacheMu.RUnlock()
+	if !ok {
+		return nil, "", false
+	}
+	if now.After(entry.expiresAt) {
+		h.cacheMu.Lock()
+		delete(h.thumbCache, cacheKey)
+		h.cacheMu.Unlock()
+		return nil, "", false
+	}
+	return entry.data, entry.contentType, true
+}
+
+func (h *Handler) setCachedTransform(cacheKey string, data []byte, contentType string) {
+	if len(data) > 2<<20 {
+		return
+	}
+	now := time.Now()
+	h.cacheMu.Lock()
+	if len(h.thumbCache) >= maxThumbCacheSize {
+		for k, v := range h.thumbCache {
+			if now.After(v.expiresAt) {
+				delete(h.thumbCache, k)
+			}
+		}
+		if len(h.thumbCache) >= maxThumbCacheSize {
+			for k := range h.thumbCache {
+				delete(h.thumbCache, k)
+				break
+			}
+		}
+	}
+	h.thumbCache[cacheKey] = cachedImageEntry{
+		data:        data,
+		contentType: contentType,
+		expiresAt:   now.Add(thumbCacheTTL),
+	}
+	h.cacheMu.Unlock()
+}
+
+func (h *Handler) invalidateFileCache(key string) {
+	prefix := key + "|"
+	h.cacheMu.Lock()
+	for k := range h.thumbCache {
+		if strings.HasPrefix(k, prefix) {
+			delete(h.thumbCache, k)
+		}
+	}
+	h.cacheMu.Unlock()
 }
 
 func (h *Handler) UploadFileHandler(w http.ResponseWriter, r *http.Request) {
@@ -162,6 +233,17 @@ func (h *Handler) ServeFileHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if hasTransform {
+		cacheKey := fmt.Sprintf("%s|%d|%d|%d", key, opts.Width, opts.Height, opts.Quality)
+		if cachedData, cachedCT, hit := h.getCachedTransform(cacheKey); hit {
+			w.Header().Set("Content-Type", cachedCT)
+			w.Header().Set("Cache-Control", "public, max-age=900")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(cachedData)
+			return
+		}
+	}
+
 	data, contentType, err := h.provider.Get(r.Context(), key)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -187,9 +269,12 @@ func (h *Handler) ServeFileHandler(w http.ResponseWriter, r *http.Request) {
 		if outCT != "" {
 			contentType = outCT
 		}
+		cacheKey := fmt.Sprintf("%s|%d|%d|%d", key, opts.Width, opts.Height, opts.Quality)
+		h.setCachedTransform(cacheKey, data, contentType)
 	}
 
 	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=900")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }
@@ -207,6 +292,7 @@ func (h *Handler) DeleteFileHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.invalidateFileCache(key)
 	w.WriteHeader(http.StatusNoContent)
 }
 

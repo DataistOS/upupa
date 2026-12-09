@@ -240,6 +240,7 @@ func main() {
 		r.Post("/files", storageHandler.UploadFileHandler)
 		r.Post("/files/sync", mediaSyncHandler.SyncFileHandler)
 		r.Get("/files/{filename}", storageHandler.ServeFileHandler)
+		r.Delete("/files/{filename}", storageHandler.DeleteFileHandler)
 
 		r.Post("/collections", collectionHandler.CreateCollectionHandler)
 		r.Get("/collections", collectionHandler.ListCollectionsHandler)
