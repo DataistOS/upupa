@@ -1,9 +1,9 @@
 // upupa_dart/test/collection_service_test.dart
-import 'package:test/test.dart';
-import 'package:upupa_dart/upupa_dart.dart';
+import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'dart:convert';
+import 'package:test/test.dart';
+import 'package:upupa_dart/upupa_dart.dart';
 
 void main() {
   group('CollectionService Tests', () {
@@ -12,9 +12,19 @@ void main() {
         if (request.url.path == '/api/v1/collections') {
           return http.Response(
             jsonEncode([
-              {'id': '1', 'name': 'posts', 'schema': [], 'rules': []},
+              {
+                'id': '1',
+                'name': 'posts',
+                'type': 'base',
+                'system': false,
+                'created': '2026-01-01T00:00:00.000Z',
+                'updated': '2026-01-01T00:00:00.000Z',
+                'schema': [],
+                'rules': [],
+              },
             ]),
             200,
+            headers: {'content-type': 'application/json'},
           );
         }
         return http.Response('Not Found', 404);
@@ -40,10 +50,15 @@ void main() {
             jsonEncode({
               'id': '2',
               'name': 'comments',
+              'type': 'base',
+              'system': false,
+              'created': '2026-01-01T00:00:00.000Z',
+              'updated': '2026-01-01T00:00:00.000Z',
               'schema': [],
               'rules': [],
             }),
             201,
+            headers: {'content-type': 'application/json'},
           );
         }
         return http.Response('Not Found', 404);
@@ -75,9 +90,9 @@ void main() {
         httpClient: mockClient,
       );
 
-      expect(
-        () => client.collections.deleteCollection('posts'),
-        returnsNormally,
+      await expectLater(
+        client.collections.deleteCollection('posts'),
+        completes,
       );
       client.dispose();
     });

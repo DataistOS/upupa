@@ -60,6 +60,19 @@ class UpupaClient {
     );
   }
 
+  Future<http.Response> sendPatch(
+    String path, {
+    Object? body,
+    Map<String, String>? headers,
+  }) async {
+    final url = Uri.parse('$baseUrl$path');
+    return await _httpClient.patch(
+      url,
+      headers: buildHeaders(customHeaders: headers),
+      body: body != null ? jsonEncode(body) : null,
+    );
+  }
+
   Future<http.Response> sendDelete(
     String path, {
     Map<String, String>? headers,

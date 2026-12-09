@@ -1,6 +1,12 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+## [0.7.8] - 2026-12-09
+
+### Changed
+
+- Aligned `upupa_dart` (`UpupaClient`, `AuthService`, `CollectionService`, `RecordService`) with `/api/v1` API endpoints.
+- Switched update operations to `PATCH` (`sendPatch` and `/api/v1/...` routes) and added `expand` and `batch` support in `RecordService`.
+- Updated `upupa_dart` unit and mock tests (`auth_service_test.dart`, `collection_service_test.dart`, `service_test.dart`) to match `/api/v1` paths, `PATCH` requests, and model fields.
 
 ## [0.1.0] - 2026-11-05
 

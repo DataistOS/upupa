@@ -11,7 +11,7 @@ void main() {
       'AuthService login sends correct request and parses response',
       () async {
         final mockClient = MockClient((request) async {
-          expect(request.url.path, equals('/api/auth/login'));
+          expect(request.url.path, equals('/api/v1/login'));
           expect(request.method, equals('POST'));
 
           final body = jsonDecode(request.body);
@@ -39,22 +39,22 @@ void main() {
         expect(result['token'], equals('mock_jwt_token_123'));
         expect(client.authStore.token, equals('mock_jwt_token_123'));
         expect(client.authStore.isValid, isTrue);
+        client.dispose();
       },
     );
 
     test(
-      'RecordService update wraps data inside "data" key as backend expects',
+      'RecordService update sends PATCH to /api/v1 with body data',
       () async {
         final mockClient = MockClient((request) async {
           expect(
             request.url.path,
-            equals('/api/collections/posts/records/rec_1'),
+            equals('/api/v1/collections/posts/records/rec_1'),
           );
-          expect(request.method, equals('POST'));
+          expect(request.method, equals('PATCH'));
 
-          final body = jsonDecode(request.body);
-          expect(body.containsKey('data'), isTrue);
-          expect(body['data']['title'], equals('Updated Title'));
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(body['title'], equals('Updated Title'));
 
           return http.Response(
             jsonEncode({
@@ -76,7 +76,9 @@ void main() {
           'title': 'Updated Title',
         });
 
-        expect(result['id'], equals('rec_1'));
+        expect(result.id, equals('rec_1'));
+        expect(result['title'], equals('Updated Title'));
+        client.dispose();
       },
     );
   });

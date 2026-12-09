@@ -12,12 +12,14 @@ class RecordService extends BaseService {
     int perPage = 30,
     String? filter,
     String? sort,
+    String? expand,
   }) async {
-    final queryParams = {
+    final queryParams = <String, String>{
       'page': page.toString(),
       'perPage': perPage.toString(),
-      if (filter != null) 'filter': filter,
-      if (sort != null) 'sort': sort,
+      if (filter != null && filter.isNotEmpty) 'filter': filter,
+      if (sort != null && sort.isNotEmpty) 'sort': sort,
+      if (expand != null && expand.isNotEmpty) 'expand': expand,
     };
 
     final uri = Uri.parse(
@@ -28,16 +30,27 @@ class RecordService extends BaseService {
     final data = handleResponse(response);
 
     if (data is List) {
-      return data.map((jsonItem) => Record.fromJson(jsonItem)).toList();
+      return data
+          .map((jsonItem) => Record.fromJson(jsonItem as Map<String, dynamic>))
+          .toList();
     }
     return [];
   }
 
-  Future<Record> getOne(String collectionName, String recordId) async {
-    final response = await client.sendGet(
-      '/api/v1/collections/$collectionName/records/$recordId',
-    );
-    final data = handleResponse(response);
+  Future<Record> getOne(
+    String collectionName,
+    String recordId, {
+    String? expand,
+  }) async {
+    var path = '/api/v1/collections/$collectionName/records/$recordId';
+    if (expand != null && expand.isNotEmpty) {
+      path = Uri.parse(
+        path,
+      ).replace(queryParameters: {'expand': expand}).toString();
+    }
+
+    final response = await client.sendGet(path);
+    final data = handleResponse(response) as Map<String, dynamic>;
     return Record.fromJson(data);
   }
 
@@ -49,7 +62,7 @@ class RecordService extends BaseService {
       '/api/v1/collections/$collectionName/records',
       body: bodyData,
     );
-    final data = handleResponse(response);
+    final data = handleResponse(response) as Map<String, dynamic>;
     return Record.fromJson(data);
   }
 
@@ -58,11 +71,11 @@ class RecordService extends BaseService {
     String recordId,
     Map<String, dynamic> bodyData,
   ) async {
-    final response = await client.sendPost(
+    final response = await client.sendPatch(
       '/api/v1/collections/$collectionName/records/$recordId',
       body: bodyData,
     );
-    final data = handleResponse(response);
+    final data = handleResponse(response) as Map<String, dynamic>;
     return Record.fromJson(data);
   }
 
@@ -71,5 +84,16 @@ class RecordService extends BaseService {
       '/api/v1/collections/$collectionName/records/$recordId',
     );
     handleResponse(response);
+  }
+
+  Future<dynamic> batch(
+    String collectionName,
+    List<Map<String, dynamic>> operations,
+  ) async {
+    final response = await client.sendPost(
+      '/api/v1/collections/$collectionName/records/batch',
+      body: {'operations': operations},
+    );
+    return handleResponse(response);
   }
 }

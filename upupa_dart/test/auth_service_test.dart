@@ -8,7 +8,7 @@ void main() {
   group('AuthService Unit Tests', () {
     test('login success stores tokens and user record', () async {
       final mockClient = MockClient((request) async {
-        if (request.url.path == '/api/auth/login') {
+        if (request.url.path == '/api/v1/login') {
           return http.Response(
             '{"token": "mock_jwt_token", "refresh_token": "mock_refresh_token", "record": {"id": "123", "email": "test@example.com"}}',
             200,
@@ -29,11 +29,12 @@ void main() {
       expect(client.authStore.token, equals('mock_jwt_token'));
       expect(client.authStore.refreshToken, equals('mock_refresh_token'));
       expect(client.authStore.isValid, isTrue);
+      client.dispose();
     });
 
     test('refresh token updates access token successfully', () async {
       final mockClient = MockClient((request) async {
-        if (request.url.path == '/api/auth/refresh') {
+        if (request.url.path == '/api/v1/auth/refresh') {
           return http.Response(
             '{"token": "new_jwt_token", "refresh_token": "new_refresh_token"}',
             200,
@@ -54,11 +55,12 @@ void main() {
       expect(result['token'], equals('new_jwt_token'));
       expect(client.authStore.token, equals('new_jwt_token'));
       expect(client.authStore.refreshToken, equals('new_refresh_token'));
+      client.dispose();
     });
 
     test('getOAuthUrl returns correct redirect provider url', () async {
       final mockClient = MockClient((request) async {
-        if (request.url.path == '/api/auth/oauth2/url' &&
+        if (request.url.path == '/api/v1/auth/oauth2/url' &&
             request.url.queryParameters['provider'] == 'google') {
           return http.Response(
             '{"url": "https://accounts.google.com/o/oauth2/v2/auth?client_id=test"}',
@@ -76,18 +78,19 @@ void main() {
 
       final url = await client.auth.getOAuthUrl('google');
       expect(url, contains('accounts.google.com'));
+      client.dispose();
     });
 
     test('requestOtp and authWithOtp work successfully', () async {
       final mockClient = MockClient((request) async {
-        if (request.url.path == '/api/auth/otp-request') {
+        if (request.url.path == '/api/v1/auth/otp-request') {
           return http.Response(
             '{"message": "OTP code sent successfully"}',
             200,
             headers: {'content-type': 'application/json'},
           );
         }
-        if (request.url.path == '/api/auth/otp-login') {
+        if (request.url.path == '/api/v1/auth/otp-login') {
           return http.Response(
             '{"token": "otp_jwt_token", "refresh_token": "otp_refresh_token", "record": {"email": "test@example.com"}}',
             200,
@@ -112,6 +115,7 @@ void main() {
       expect(loginResult['token'], equals('otp_jwt_token'));
       expect(client.authStore.token, equals('otp_jwt_token'));
       expect(client.authStore.isValid, isTrue);
+      client.dispose();
     });
   });
 }
