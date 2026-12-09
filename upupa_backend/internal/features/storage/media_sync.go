@@ -26,6 +26,8 @@ type CollectionProfile struct {
 
 type MediaSyncHandler struct {
 	Records       store.RecordRepository
+	Provider      Provider
+	Storage       *Handler
 	HuMaNagerURL  string
 	TempUploadDir string
 	HTTPClient    *http.Client
@@ -33,10 +35,20 @@ type MediaSyncHandler struct {
 }
 
 func NewMediaSyncHandler(records store.RecordRepository) *MediaSyncHandler {
+	endpoint := strings.TrimSpace(os.Getenv("UPUPA_HUMANAGER_URL"))
+	if endpoint == "" {
+		endpoint = defaultHuMaNagerUploadEndpoint
+	}
+
+	tempDir := strings.TrimSpace(os.Getenv("UPUPA_TEMP_UPLOAD_DIR"))
+	if tempDir == "" {
+		tempDir = uploadDir
+	}
+
 	return &MediaSyncHandler{
 		Records:       records,
-		HuMaNagerURL:  defaultHuMaNagerUploadEndpoint,
-		TempUploadDir: uploadDir,
+		HuMaNagerURL:  endpoint,
+		TempUploadDir: tempDir,
 		HTTPClient:    &http.Client{Timeout: 30 * time.Second},
 		Profiles: map[string]CollectionProfile{
 			"daftarche": {
@@ -100,14 +112,17 @@ func (h *MediaSyncHandler) SyncFileHandler(w http.ResponseWriter, r *http.Reques
 	file, header, err := r.FormFile("file")
 	if err == nil {
 		defer file.Close()
-		originalName = header.Filename
+		originalName = filepath.Base(strings.TrimSpace(header.Filename))
+		if originalName == "" || originalName == "." || originalName == "/" {
+			originalName = "upload.bin"
+		}
 
-		if err := os.MkdirAll(h.TempUploadDir, os.ModePerm); err != nil {
+		if err := os.MkdirAll(h.TempUploadDir, 0o750); err != nil {
 			h.respondError(w, http.StatusInternalServerError, "Failed to prepare temp directory")
 			return
 		}
 
-		tempFilePath = filepath.Join(h.TempUploadDir, fmt.Sprintf("tmp_%d_%s", time.Now().UnixNano(), filepath.Base(originalName)))
+		tempFilePath = filepath.Join(h.TempUploadDir, fmt.Sprintf("tmp_%d_%s", time.Now().UnixNano(), originalName))
 		tmpFile, err := os.Create(tempFilePath)
 		if err != nil {
 			h.respondError(w, http.StatusInternalServerError, "Failed to create temp file")
@@ -116,23 +131,24 @@ func (h *MediaSyncHandler) SyncFileHandler(w http.ResponseWriter, r *http.Reques
 
 		fileBytes, err = io.ReadAll(file)
 		if err != nil {
-			tmpFile.Close()
+			_ = tmpFile.Close()
 			_ = os.Remove(tempFilePath)
 			h.respondError(w, http.StatusInternalServerError, "Failed to read uploaded file")
 			return
 		}
 
 		if _, err := tmpFile.Write(fileBytes); err != nil {
-			tmpFile.Close()
+			_ = tmpFile.Close()
 			_ = os.Remove(tempFilePath)
 			h.respondError(w, http.StatusInternalServerError, "Failed to write temp file")
 			return
 		}
 		_ = tmpFile.Close()
 	} else {
-		existingName := filepath.Base(strings.TrimSpace(r.FormValue("temp_filename")))
-		if existingName == "" || existingName == "." {
-			h.respondError(w, http.StatusBadRequest, "No file or temp_filename provided")
+		rawTemp := strings.TrimSpace(r.FormValue("temp_filename"))
+		existingName := filepath.Base(rawTemp)
+		if rawTemp == "" || existingName == "" || existingName == "." || existingName == "/" || strings.Contains(rawTemp, "..") {
+			h.respondError(w, http.StatusBadRequest, "No valid file or temp_filename provided")
 			return
 		}
 		tempFilePath = filepath.Join(h.TempUploadDir, existingName)
@@ -145,6 +161,14 @@ func (h *MediaSyncHandler) SyncFileHandler(w http.ResponseWriter, r *http.Reques
 		originalName = existingName
 	}
 
+	if len(fileBytes) == 0 {
+		if tempFilePath != "" {
+			_ = os.Remove(tempFilePath)
+		}
+		h.respondError(w, http.StatusBadRequest, "Uploaded file is empty")
+		return
+	}
+
 	defer func() {
 		if tempFilePath != "" {
 			_ = os.Remove(tempFilePath)
@@ -153,10 +177,10 @@ func (h *MediaSyncHandler) SyncFileHandler(w http.ResponseWriter, r *http.Reques
 
 	if slug == "" && collectionID != "" && recordID != "" && h.Records != nil {
 		if rec, recErr := h.Records.GetByID(collectionID, recordID); recErr == nil && rec != nil {
-			if s, ok := rec.Data["slug"].(string); ok && s != "" {
-				slug = s
-			} else if f, ok := rec.Data["finglish"].(string); ok && f != "" {
-				slug = f
+			if s, ok := rec.Data["slug"].(string); ok && strings.TrimSpace(s) != "" {
+				slug = strings.TrimSpace(s)
+			} else if f, ok := rec.Data["finglish"].(string); ok && strings.TrimSpace(f) != "" {
+				slug = strings.TrimSpace(f)
 			}
 		}
 	}
@@ -191,6 +215,11 @@ func (h *MediaSyncHandler) SyncFileHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	client := h.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, h.HuMaNagerURL, &body)
 	if err != nil {
 		h.respondError(w, http.StatusInternalServerError, "Failed to create HuMaNager request")
@@ -198,7 +227,7 @@ func (h *MediaSyncHandler) SyncFileHandler(w http.ResponseWriter, r *http.Reques
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 
-	resp, err := h.HTTPClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		h.respondError(w, http.StatusBadGateway, "Failed to reach HuMaNager daemon: "+err.Error())
 		return
@@ -222,9 +251,19 @@ func (h *MediaSyncHandler) SyncFileHandler(w http.ResponseWriter, r *http.Reques
 		AssignedPath string `json:"assigned_path"`
 		FileName     string `json:"file_name"`
 	}
-	if err := json.Unmarshal(respBytes, &hmResp); err != nil || hmResp.RelativePath == "" {
+	if err := json.Unmarshal(respBytes, &hmResp); err != nil || strings.TrimSpace(hmResp.RelativePath) == "" {
 		h.respondError(w, http.StatusBadGateway, "Invalid response or missing relative_path from HuMaNager")
 		return
+	}
+
+	if h.Provider != nil && hmResp.FileName != "" {
+		if cleanKey, ok := sanitizeKey(hmResp.FileName); ok {
+			contentType := http.DetectContentType(fileBytes)
+			_ = h.Provider.Put(r.Context(), cleanKey, fileBytes, contentType)
+			if h.Storage != nil {
+				h.Storage.invalidateFileCache(cleanKey)
+			}
+		}
 	}
 
 	if collectionID != "" && recordID != "" && targetField != "" && h.Records != nil {
@@ -249,6 +288,7 @@ func (h *MediaSyncHandler) SyncFileHandler(w http.ResponseWriter, r *http.Reques
 		"record_id":     recordID,
 		"target_field":  targetField,
 		"relative_path": hmResp.RelativePath,
+		"assigned_path": hmResp.AssignedPath,
 		"file_name":     hmResp.FileName,
 	})
 }

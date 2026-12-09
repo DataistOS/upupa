@@ -2,7 +2,6 @@
 package backup
 
 import (
-	"bytes"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -60,7 +59,18 @@ func verifySQLiteFile(path string) error {
 	return nil
 }
 
+func removeSidecarSQLiteFiles(dbPath string) {
+	_ = os.Remove(dbPath + "-wal")
+	_ = os.Remove(dbPath + "-shm")
+	_ = os.Remove(dbPath + "-journal")
+}
+
 func (h *BackupHandler) DownloadBackup(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeBackupJSONError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
 	if _, err := os.Stat(h.dbPath); os.IsNotExist(err) {
 		writeBackupJSONError(w, http.StatusNotFound, "Database file not found")
 		return
@@ -69,12 +79,18 @@ func (h *BackupHandler) DownloadBackup(w http.ResponseWriter, r *http.Request) {
 	filename := fmt.Sprintf("upupa_backup_%s.db", time.Now().Format("20060102_150405"))
 
 	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 
 	http.ServeFile(w, r, h.dbPath)
 }
 
 func (h *BackupHandler) RestoreBackup(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeBackupJSONError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, 512<<20)
 
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
@@ -90,7 +106,7 @@ func (h *BackupHandler) RestoreBackup(w http.ResponseWriter, r *http.Request) {
 	defer file.Close()
 
 	dir := filepath.Dir(h.dbPath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		writeBackupJSONError(w, http.StatusInternalServerError, "Failed to prepare target directory")
 		return
 	}
@@ -101,12 +117,14 @@ func (h *BackupHandler) RestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tmpPath := tmpFile.Name()
+	renamed := false
 	defer func() {
-		_ = os.Remove(tmpPath)
+		if !renamed {
+			_ = os.Remove(tmpPath)
+		}
 	}()
 
-	var buf bytes.Buffer
-	if _, err := io.Copy(io.MultiWriter(tmpFile, &buf), file); err != nil {
+	if _, err := io.Copy(tmpFile, file); err != nil {
 		_ = tmpFile.Close()
 		writeBackupJSONError(w, http.StatusInternalServerError, "Failed to save uploaded backup file")
 		return
@@ -122,17 +140,23 @@ func (h *BackupHandler) RestoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	safetyBackupPath := h.dbPath + ".pre_restore.bak"
-	if _, err := os.Stat(h.dbPath); err == nil {
-		if err := os.WriteFile(safetyBackupPath, mustReadFile(h.dbPath), 0o644); err != nil {
+	if existingData, readErr := os.ReadFile(h.dbPath); readErr == nil {
+		if err := os.WriteFile(safetyBackupPath, existingData, 0o600); err != nil {
 			writeBackupJSONError(w, http.StatusInternalServerError, "Failed to create pre-restore safety backup")
 			return
 		}
+	} else if !os.IsNotExist(readErr) {
+		writeBackupJSONError(w, http.StatusInternalServerError, "Failed to read current database for safety backup")
+		return
 	}
+
+	removeSidecarSQLiteFiles(h.dbPath)
 
 	if err := os.Rename(tmpPath, h.dbPath); err != nil {
 		writeBackupJSONError(w, http.StatusInternalServerError, "Failed to replace database file")
 		return
 	}
+	renamed = true
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -140,12 +164,4 @@ func (h *BackupHandler) RestoreBackup(w http.ResponseWriter, r *http.Request) {
 		"status":  "restored",
 		"message": "Database backup restored successfully.",
 	})
-}
-
-func mustReadFile(path string) []byte {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return []byte{}
-	}
-	return data
 }

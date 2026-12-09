@@ -48,6 +48,7 @@ type clientBucket struct {
 func rateLimitMiddleware(maxRequests int, window time.Duration) func(http.Handler) http.Handler {
 	var mu sync.Mutex
 	clients := make(map[string]*clientBucket)
+	lastCleanup := time.Now()
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,6 +65,15 @@ func rateLimitMiddleware(maxRequests int, window time.Duration) func(http.Handle
 
 			now := time.Now()
 			mu.Lock()
+			if now.Sub(lastCleanup) >= window {
+				for ipKey, b := range clients {
+					if now.Sub(b.windowStart) >= window*2 {
+						delete(clients, ipKey)
+					}
+				}
+				lastCleanup = now
+			}
+
 			bucket, exists := clients[ip]
 			if !exists || now.Sub(bucket.windowStart) >= window {
 				bucket = &clientBucket{
@@ -116,6 +126,7 @@ func corsMiddleware() func(http.Handler) http.Handler {
 			} else if origin != "" && allowedSet[origin] {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Vary", "Origin")
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
 			}
 
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH")

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"upupa_backend/internal/features/collections/fields"
+	"upupa_backend/internal/features/hooks"
 	"upupa_backend/internal/features/realtime"
 	"upupa_backend/internal/store"
 	"upupa_backend/pkg/models"
@@ -300,7 +301,7 @@ func (h *Handler) validateRelations(col models.Collection, data map[string]inter
 func (h *Handler) validateRecordData(col models.Collection, data map[string]interface{}, excludeRecordID string) error {
 	for _, field := range col.Schema {
 		f := fields.SchemaField{
-			ID:       "",
+			ID:       field.Name,
 			Name:     field.Name,
 			Type:     fields.FieldType(field.Type),
 			Required: field.Required,
@@ -428,6 +429,20 @@ func (h *Handler) CreateRecordHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	beforeEv := &hooks.Event{
+		Name:       hooks.RecordBeforeCreate,
+		Collection: col.Name,
+		Data:       data,
+		Ctx:        r.Context(),
+	}
+	if err := hooks.GlobalBus.Trigger(beforeEv); err != nil {
+		h.respondWithError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if beforeEv.Data != nil {
+		data = beforeEv.Data
+	}
+
 	if err := h.validateRecordData(*col, data, ""); err != nil {
 		h.respondWithError(w, http.StatusBadRequest, err.Error())
 		return
@@ -449,6 +464,13 @@ func (h *Handler) CreateRecordHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	realtime.GlobalHub.Broadcast("create", col.Name, createdRecord)
+	hooks.GlobalBus.TriggerAsync(&hooks.Event{
+		Name:       hooks.RecordAfterCreate,
+		Collection: col.Name,
+		RecordID:   createdRecord.ID,
+		Data:       createdRecord.Data,
+		Ctx:        r.Context(),
+	})
 
 	h.respondWithJSON(w, http.StatusCreated, createdRecord)
 }
@@ -610,19 +632,39 @@ func (h *Handler) UpdateRecordHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req struct {
-		Data map[string]interface{} `json:"data"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var rawBody map[string]interface{}
+	if err := json.NewDecoder(r.Body).Decode(&rawBody); err != nil {
 		h.respondWithError(w, http.StatusBadRequest, "Invalid request payload")
 		return
+	}
+
+	var updatePayload map[string]interface{}
+	if nestedData, ok := rawBody["data"].(map[string]interface{}); ok {
+		updatePayload = nestedData
+	} else {
+		updatePayload = rawBody
+	}
+
+	beforeEv := &hooks.Event{
+		Name:       hooks.RecordBeforeUpdate,
+		Collection: col.Name,
+		RecordID:   record.ID,
+		Data:       updatePayload,
+		Ctx:        r.Context(),
+	}
+	if err := hooks.GlobalBus.Trigger(beforeEv); err != nil {
+		h.respondWithError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if beforeEv.Data != nil {
+		updatePayload = beforeEv.Data
 	}
 
 	mergedData := make(map[string]interface{})
 	for k, v := range record.Data {
 		mergedData[k] = v
 	}
-	for k, v := range req.Data {
+	for k, v := range updatePayload {
 		mergedData[k] = v
 	}
 
@@ -631,7 +673,7 @@ func (h *Handler) UpdateRecordHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	for k, v := range req.Data {
+	for k, v := range updatePayload {
 		record.Data[k] = v
 	}
 
@@ -650,6 +692,15 @@ func (h *Handler) UpdateRecordHandler(w http.ResponseWriter, r *http.Request) {
 	updatedRecord, _ := h.Records.GetByID(col.ID, recordID)
 
 	realtime.GlobalHub.Broadcast("update", col.Name, updatedRecord)
+	if updatedRecord != nil {
+		hooks.GlobalBus.TriggerAsync(&hooks.Event{
+			Name:       hooks.RecordAfterUpdate,
+			Collection: col.Name,
+			RecordID:   updatedRecord.ID,
+			Data:       updatedRecord.Data,
+			Ctx:        r.Context(),
+		})
+	}
 
 	h.respondWithJSON(w, http.StatusOK, updatedRecord)
 }
@@ -692,6 +743,12 @@ func (h *Handler) DeleteRecordHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	realtime.GlobalHub.Broadcast("delete", col.Name, map[string]string{"id": recordID})
+	hooks.GlobalBus.TriggerAsync(&hooks.Event{
+		Name:       hooks.RecordAfterDelete,
+		Collection: col.Name,
+		RecordID:   recordID,
+		Ctx:        r.Context(),
+	})
 
 	h.respondWithJSON(w, http.StatusNoContent, nil)
 }
