@@ -25,7 +25,12 @@ type LogRepository interface {
 	GetLogs(limit int) ([]models.RequestLog, error)
 }
 
-func RequestLoggerMiddleware(logRepo LogRepository) func(http.Handler) http.Handler {
+func RequestLoggerMiddleware(logRepo LogRepository, fileLogger ...*FileLogger) func(http.Handler) http.Handler {
+	var fLogger *FileLogger
+	if len(fileLogger) > 0 {
+		fLogger = fileLogger[0]
+	}
+
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			startTime := time.Now()
@@ -48,9 +53,16 @@ func RequestLoggerMiddleware(logRepo LogRepository) func(http.Handler) http.Hand
 			}
 
 			go func(method, url, ip, referer string, status int, createdAt time.Time) {
-				err := logRepo.SaveLog(method, url, status, ip, referer, createdAt)
-				if err != nil {
-					log.Printf("Error saving request log: %v", err)
+				if logRepo != nil {
+					if err := logRepo.SaveLog(method, url, status, ip, referer, createdAt); err != nil {
+						log.Printf("Error saving request log: %v", err)
+					}
+				}
+
+				if fLogger != nil {
+					if err := fLogger.WriteRequestLog(method, url, status, ip, referer, createdAt); err != nil {
+						log.Printf("Error writing request log to file: %v", err)
+					}
 				}
 			}(r.Method, r.URL.String(), ip, referer, wrappedWriter.statusCode, startTime)
 		})

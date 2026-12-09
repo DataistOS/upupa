@@ -52,6 +52,18 @@ func main() {
 	}
 	log.Println("Log table initialized successfully.")
 
+	fileLogger, err := logs.NewFileLoggerFromEnv()
+	if err != nil {
+		log.Printf("Warning: Failed to initialize file logger: %v", err)
+	} else {
+		defer func() {
+			if closeErr := fileLogger.Close(); closeErr != nil {
+				log.Printf("Warning: Failed to close file logger: %v", closeErr)
+			}
+		}()
+		log.Println("File logger initialized successfully.")
+	}
+
 	if err := dbStore.InitPasswordResetTable(); err != nil {
 		log.Fatalf("Failed to initialize password reset table: %v", err)
 	}
@@ -97,7 +109,7 @@ func main() {
 		})
 	})
 
-	router.Use(logs.RequestLoggerMiddleware(dbStore))
+	router.Use(logs.RequestLoggerMiddleware(dbStore, fileLogger))
 
 	router.Get("/health", collectionHandler.HealthCheck)
 
