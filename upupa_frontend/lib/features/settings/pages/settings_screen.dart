@@ -1,4 +1,6 @@
 // upupa_frontend/lib/features/settings/pages/settings_screen.dart
+import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../services/backup_service.dart';
 
@@ -18,6 +20,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isLoading = false;
 
   bool _isBackupLoading = false;
+  bool _isRestoreLoading = false;
   final BackupService _backupService = BackupService();
 
   @override
@@ -52,12 +55,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
 
     try {
-      await _backupService.downloadBackup();
+      final savedPath = await _backupService.downloadBackup();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Database backup downloaded successfully!'),
-          backgroundColor: Colors.green,
+        SnackBar(
+          content: Text(
+            savedPath != null
+                ? 'Database backup saved to: $savedPath'
+                : 'Backup save cancelled.',
+          ),
+          backgroundColor: savedPath != null ? Colors.green : Colors.orange,
         ),
       );
     } catch (e) {
@@ -72,6 +79,81 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) {
         setState(() {
           _isBackupLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _handleRestoreBackup() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Confirm Database Restore'),
+        content: const Text(
+          'Restoring a backup will replace the current SQLite database. Do you want to continue?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Restore', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    final picked = await FilePicker.pickFiles(
+      withData: true,
+      type: FileType.any,
+    );
+
+    if (picked == null || picked.files.isEmpty || !mounted) return;
+
+    final file = picked.files.first;
+    Uint8List? bytes = file.bytes;
+    bytes ??= await file.xFile.readAsBytes();
+
+    if (!mounted) return;
+    if (bytes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not read selected backup file bytes.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isRestoreLoading = true;
+    });
+
+    try {
+      await _backupService.restoreBackup(fileBytes: bytes, filename: file.name);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Database backup restored successfully!'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to restore backup: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isRestoreLoading = false;
         });
       }
     }
@@ -241,41 +323,80 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'Download a complete backup of your SQLite database for safety.',
+                      'Download a backup of your SQLite database or restore from an existing backup file.',
                       style: TextStyle(fontSize: 13, color: Colors.grey),
                     ),
                     const Divider(height: 24),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 48,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.blueAccent,
-                          side: const BorderSide(color: Colors.blueAccent),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                        ),
-                        onPressed: _isBackupLoading
-                            ? null
-                            : _handleDownloadBackup,
-                        icon: _isBackupLoading
-                            ? const SizedBox(
-                                height: 20,
-                                width: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SizedBox(
+                            height: 48,
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.blueAccent,
+                                side: const BorderSide(
                                   color: Colors.blueAccent,
                                 ),
-                              )
-                            : const Icon(Icons.download),
-                        label: Text(
-                          _isBackupLoading
-                              ? 'Downloading Backup...'
-                              : 'Download Database Backup',
-                          style: const TextStyle(fontSize: 16),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              onPressed: _isBackupLoading
+                                  ? null
+                                  : _handleDownloadBackup,
+                              icon: _isBackupLoading
+                                  ? const SizedBox(
+                                      height: 20,
+                                      width: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.blueAccent,
+                                      ),
+                                    )
+                                  : const Icon(Icons.download),
+                              label: Text(
+                                _isBackupLoading
+                                    ? 'Downloading...'
+                                    : 'Download Backup',
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: SizedBox(
+                            height: 48,
+                            child: ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.blueAccent,
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              onPressed: _isRestoreLoading
+                                  ? null
+                                  : _handleRestoreBackup,
+                              icon: _isRestoreLoading
+                                  ? const SizedBox(
+                                      height: 20,
+                                      width: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Icon(Icons.restore),
+                              label: Text(
+                                _isRestoreLoading
+                                    ? 'Restoring...'
+                                    : 'Restore Backup',
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
