@@ -2,6 +2,7 @@
 import 'dart:developer';
 import 'package:flutter/material.dart';
 
+import '../models/batch_operation.dart';
 import '../models/collection.dart';
 import '../models/record.dart';
 import '../services/collection_service.dart';
@@ -20,7 +21,9 @@ class RecordListScreen extends StatefulWidget {
 
 class _RecordListScreenState extends State<RecordListScreen> {
   List<Record> _records = [];
+  final Set<String> _selectedIds = <String>{};
   bool _isLoading = true;
+  bool _isBatchRunning = false;
   String? _errorMessage;
 
   late CollectionService _service;
@@ -81,16 +84,110 @@ class _RecordListScreenState extends State<RecordListScreen> {
         filter: filterParam,
       );
 
+      if (!mounted) return;
+      final visibleIds = records.map((r) => r.id).toSet();
       setState(() {
         _records = records;
+        _selectedIds.removeWhere((id) => !visibleIds.contains(id));
         _isLoading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = e.toString();
         _isLoading = false;
       });
       log('Error loading records: $e');
+    }
+  }
+
+  void _toggleSelection(String recordId, bool? selected) {
+    setState(() {
+      if (selected == true) {
+        _selectedIds.add(recordId);
+      } else {
+        _selectedIds.remove(recordId);
+      }
+    });
+  }
+
+  void _toggleSelectAll(bool? selected) {
+    setState(() {
+      if (selected == true) {
+        _selectedIds
+          ..clear()
+          ..addAll(_records.map((r) => r.id));
+      } else {
+        _selectedIds.clear();
+      }
+    });
+  }
+
+  Future<void> _batchDeleteSelected() async {
+    if (_selectedIds.isEmpty || _isBatchRunning) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Confirm Batch Deletion'),
+        content: Text(
+          'Are you sure you want to delete ${_selectedIds.length} selected record(s)?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text(
+              'Delete All',
+              style: TextStyle(color: Colors.red),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _isBatchRunning = true;
+    });
+
+    try {
+      final ops = _selectedIds.map((id) => BatchOperation.delete(id)).toList();
+      final res = await _service.batchRecords(ops, atomic: false);
+
+      if (!mounted) return;
+      setState(() {
+        _selectedIds.clear();
+      });
+
+      final msg =
+          'Batch completed: ${res.succeeded} succeeded, ${res.failed} failed.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: res.failed > 0 ? Colors.orange : Colors.green,
+        ),
+      );
+      _fetchRecords();
+    } catch (e) {
+      log('Batch delete error: $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Batch deletion failed: ${e.toString()}'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isBatchRunning = false;
+        });
+      }
     }
   }
 
@@ -139,6 +236,7 @@ class _RecordListScreenState extends State<RecordListScreen> {
         try {
           await _service.deleteRecord(recordId);
           if (!mounted) return;
+          _selectedIds.remove(recordId);
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text('Record deleted successfully!'),
@@ -160,12 +258,68 @@ class _RecordListScreenState extends State<RecordListScreen> {
     });
   }
 
+  Widget _buildBatchActionBar() {
+    if (_selectedIds.isEmpty) return const SizedBox.shrink();
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      color: Theme.of(context).colorScheme.primaryContainer,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            '${_selectedIds.length} record(s) selected',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          Row(
+            children: [
+              TextButton(
+                onPressed: _isBatchRunning
+                    ? null
+                    : () => setState(() => _selectedIds.clear()),
+                child: const Text('Clear'),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton.icon(
+                onPressed: (widget.collection.isView || _isBatchRunning)
+                    ? null
+                    : _batchDeleteSelected,
+                icon: _isBatchRunning
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.delete_sweep, size: 18),
+                label: const Text('Batch Delete'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.red,
+                  foregroundColor: Colors.white,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final allSelected =
+        _records.isNotEmpty && _selectedIds.length == _records.length;
+
     return Scaffold(
       appBar: AppBar(
         title: Text('${widget.collection.name} Records'),
         actions: [
+          if (_records.isNotEmpty)
+            IconButton(
+              icon: Icon(allSelected ? Icons.deselect : Icons.select_all),
+              tooltip: allSelected ? 'Deselect All' : 'Select All',
+              onPressed: () => _toggleSelectAll(!allSelected),
+            ),
           IconButton(
             icon: Icon(_isTableView ? Icons.view_list : Icons.table_chart),
             tooltip: _isTableView
@@ -186,6 +340,7 @@ class _RecordListScreenState extends State<RecordListScreen> {
       ),
       body: Column(
         children: [
+          _buildBatchActionBar(),
           Padding(
             padding: const EdgeInsets.all(12.0),
             child: TextField(
@@ -282,11 +437,13 @@ class _RecordListScreenState extends State<RecordListScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _navigateToRecordDetail(),
-        tooltip: 'Create New Record',
-        child: const Icon(Icons.add),
-      ),
+      floatingActionButton: widget.collection.isView
+          ? null
+          : FloatingActionButton(
+              onPressed: () => _navigateToRecordDetail(),
+              tooltip: 'Create New Record',
+              child: const Icon(Icons.add),
+            ),
     );
   }
 
@@ -297,11 +454,22 @@ class _RecordListScreenState extends State<RecordListScreen> {
       separatorBuilder: (context, index) => const Divider(height: 1),
       itemBuilder: (context, index) {
         final record = records[index];
-        return RecordListItem(
-          collection: widget.collection,
-          record: record,
-          onEditTap: (rec) => _navigateToRecordDetail(record: rec),
-          onDeleteTap: (rec) => _deleteRecord(rec.id),
+        final isSelected = _selectedIds.contains(record.id);
+        return Row(
+          children: [
+            Checkbox(
+              value: isSelected,
+              onChanged: (val) => _toggleSelection(record.id, val),
+            ),
+            Expanded(
+              child: RecordListItem(
+                collection: widget.collection,
+                record: record,
+                onEditTap: (rec) => _navigateToRecordDetail(record: rec),
+                onDeleteTap: (rec) => _deleteRecord(rec.id),
+              ),
+            ),
+          ],
         );
       },
     );
@@ -316,6 +484,7 @@ class _RecordListScreenState extends State<RecordListScreen> {
         scrollDirection: Axis.horizontal,
         child: DataTable(
           columns: [
+            const DataColumn(label: Text('Select')),
             const DataColumn(
               label: Text('ID', style: TextStyle(fontWeight: FontWeight.bold)),
             ),
@@ -335,8 +504,16 @@ class _RecordListScreenState extends State<RecordListScreen> {
             ),
           ],
           rows: records.map((record) {
+            final isSelected = _selectedIds.contains(record.id);
             return DataRow(
+              selected: isSelected,
               cells: [
+                DataCell(
+                  Checkbox(
+                    value: isSelected,
+                    onChanged: (val) => _toggleSelection(record.id, val),
+                  ),
+                ),
                 DataCell(
                   Text(
                     record.id.length > 8

@@ -1,6 +1,7 @@
 // upupa_frontend/lib/features/collections/services/collection_service.dart
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import '../models/batch_operation.dart';
 import '../models/record.dart';
 import '../models/collection.dart';
 import '../models/collection_index.dart';
@@ -410,6 +411,36 @@ class CollectionService {
       }
     } catch (e) {
       throw Exception('Failed to connect to API: $e');
+    }
+  }
+
+  Future<BatchResponse> batchRecords(
+    List<BatchOperation> operations, {
+    bool atomic = false,
+  }) async {
+    final uri = Uri.parse('$_collectionUrl/batch');
+
+    try {
+      final response = await http.post(
+        uri,
+        headers: _getHeaders(),
+        body: json.encode({
+          'atomic': atomic,
+          'operations': operations.map((op) => op.toJson()).toList(),
+        }),
+      );
+
+      if (response.statusCode == 200 ||
+          response.statusCode == 201 ||
+          response.statusCode == 207) {
+        return BatchResponse.fromJson(json.decode(response.body));
+      } else {
+        throw Exception(
+          'Batch operation failed. Status: ${response.statusCode}, Body: ${response.body}',
+        );
+      }
+    } catch (e) {
+      throw Exception('Failed to connect to API for batch operation: $e');
     }
   }
 }

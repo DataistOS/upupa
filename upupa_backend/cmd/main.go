@@ -172,9 +172,9 @@ func main() {
 			subRouter.Get("/", collectionHandler.GetCollectionHandler)
 			subRouter.Patch("/", collectionHandler.UpdateCollectionHandler)
 			subRouter.Delete("/", collectionHandler.DeleteCollectionHandler)
-
 			subRouter.Post("/records", collectionHandler.CreateRecordHandler)
 			subRouter.Get("/records", collectionHandler.ListRecordsHandler)
+			subRouter.Post("/records/batch", collectionHandler.BatchRecordsHandler)
 
 			subRouter.Route("/records/{id}", func(recordRouter chi.Router) {
 				recordRouter.Get("/", collectionHandler.GetRecordHandler)
