@@ -1,10 +1,11 @@
-// upupa_dart/lib/src/client.dart
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'auth_store.dart';
 import 'services/auth_service.dart';
 import 'services/collection_service.dart';
+import 'services/realtime_service.dart';
 import 'services/record_service.dart';
+import 'services/storage_service.dart';
 
 class UpupaClient {
   final String baseUrl;
@@ -14,6 +15,8 @@ class UpupaClient {
   late final AuthService auth;
   late final CollectionService collections;
   late final RecordService records;
+  late final StorageService storage;
+  late final RealtimeService realtime;
 
   UpupaClient(this.baseUrl, {AuthStore? authStore, http.Client? httpClient})
     : authStore = authStore ?? AuthStore(),
@@ -21,6 +24,8 @@ class UpupaClient {
     auth = AuthService(this);
     collections = CollectionService(this);
     records = RecordService(this);
+    storage = StorageService(this);
+    realtime = RealtimeService(this);
   }
 
   Map<String, String> buildHeaders({Map<String, String>? customHeaders}) {
@@ -82,6 +87,10 @@ class UpupaClient {
       url,
       headers: buildHeaders(customHeaders: headers),
     );
+  }
+
+  Future<http.StreamedResponse> sendStreamed(http.BaseRequest request) async {
+    return await _httpClient.send(request);
   }
 
   void dispose() {

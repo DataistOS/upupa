@@ -13,5 +13,7 @@ export 'src/services/base_service.dart';
 export 'src/services/auth_service.dart';
 export 'src/services/record_service.dart';
 export 'src/services/collection_service.dart';
+export 'src/services/storage_service.dart';
+export 'src/services/realtime_service.dart';
 
 export 'src/exceptions.dart';
