@@ -140,10 +140,94 @@ func stripOuterQuotes(s string) string {
 }
 
 func parseTypedValue(raw string) interface{} {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if lower == "true" {
+		return true
+	}
+	if lower == "false" {
+		return false
+	}
 	if num, err := strconv.ParseFloat(raw, 64); err == nil {
 		return num
 	}
 	return raw
+}
+
+func splitQuotedCSV(input string) []string {
+	var items []string
+	var buf strings.Builder
+	var quoteChar rune
+	escaped := false
+
+	for _, r := range input {
+		if escaped {
+			buf.WriteRune(r)
+			escaped = false
+			continue
+		}
+		if r == '\\' {
+			buf.WriteRune(r)
+			escaped = true
+			continue
+		}
+		if quoteChar != 0 {
+			buf.WriteRune(r)
+			if r == quoteChar {
+				quoteChar = 0
+			}
+			continue
+		}
+		if r == '\'' || r == '"' {
+			quoteChar = r
+			buf.WriteRune(r)
+			continue
+		}
+		if r == ',' {
+			items = append(items, strings.TrimSpace(buf.String()))
+			buf.Reset()
+			continue
+		}
+		buf.WriteRune(r)
+	}
+
+	if buf.Len() > 0 || len(items) > 0 {
+		items = append(items, strings.TrimSpace(buf.String()))
+	}
+	return items
+}
+
+func parseListCondition(cond string, keyword string, sqlOp string) (string, []interface{}, bool, error) {
+	lowerCond := strings.ToLower(cond)
+	idx := strings.Index(lowerCond, keyword)
+	if idx == -1 {
+		return "", nil, false, nil
+	}
+
+	field := sanitizeIdentifier(strings.TrimSpace(cond[:idx]))
+	if field == "" {
+		return "", nil, true, fmt.Errorf("نام فیلد در عملگر %s نامعتبر است: %s", strings.TrimSpace(keyword), cond)
+	}
+
+	rhs := strings.TrimSpace(cond[idx+len(keyword):])
+	if !strings.HasPrefix(rhs, "(") || !strings.HasSuffix(rhs, ")") || len(rhs) < 2 {
+		return "", nil, true, fmt.Errorf("مقادیر عملگر %s باید داخل پرانتز باشند: %s", strings.TrimSpace(keyword), cond)
+	}
+
+	rawItems := splitQuotedCSV(rhs[1 : len(rhs)-1])
+	if len(rawItems) == 0 {
+		return "", nil, true, fmt.Errorf("لیست مقادیر عملگر %s خالی است: %s", strings.TrimSpace(keyword), cond)
+	}
+
+	placeholders := make([]string, 0, len(rawItems))
+	args := make([]interface{}, 0, len(rawItems))
+	for _, item := range rawItems {
+		val := stripOuterQuotes(item)
+		placeholders = append(placeholders, "?")
+		args = append(args, parseTypedValue(val))
+	}
+
+	sqlClause := fmt.Sprintf("%s %s (%s)", columnExprForField(field), sqlOp, strings.Join(placeholders, ", "))
+	return sqlClause, args, true, nil
 }
 
 func parseSingleCondition(cond string) (string, []interface{}, error) {
@@ -152,31 +236,30 @@ func parseSingleCondition(cond string) (string, []interface{}, error) {
 		return "", nil, nil
 	}
 
-	if idx := strings.Index(strings.ToLower(cond), " in "); idx != -1 {
-		field := sanitizeIdentifier(strings.TrimSpace(cond[:idx]))
-		if field == "" {
-			return "", nil, fmt.Errorf("نام فیلد در عملگر in نامعتبر است: %s", cond)
-		}
-		rhs := strings.TrimSpace(cond[idx+4:])
-		if !strings.HasPrefix(rhs, "(") || !strings.HasSuffix(rhs, ")") || len(rhs) < 2 {
-			return "", nil, fmt.Errorf("مقادیر عملگر in باید داخل پرانتز باشند: %s", cond)
-		}
-		rawItems := strings.Split(rhs[1:len(rhs)-1], ",")
-		if len(rawItems) == 0 {
-			return "", nil, fmt.Errorf("لیست مقادیر عملگر in خالی است: %s", cond)
-		}
-		placeholders := make([]string, 0, len(rawItems))
-		args := make([]interface{}, 0, len(rawItems))
-		for _, item := range rawItems {
-			val := stripOuterQuotes(item)
-			placeholders = append(placeholders, "?")
-			args = append(args, parseTypedValue(val))
-		}
-		sqlClause := fmt.Sprintf("%s IN (%s)", columnExprForField(field), strings.Join(placeholders, ", "))
-		return sqlClause, args, nil
+	if clause, args, matched, err := parseListCondition(cond, " not in ", "NOT IN"); matched {
+		return clause, args, err
+	}
+	if clause, args, matched, err := parseListCondition(cond, " in ", "IN"); matched {
+		return clause, args, err
 	}
 
-	operators := []string{"!=", ">=", "<=", "=", ">", "<", "~"}
+	lowerCond := strings.ToLower(cond)
+	if strings.HasSuffix(lowerCond, " is not null") {
+		field := sanitizeIdentifier(strings.TrimSpace(cond[:len(cond)-len(" is not null")]))
+		if field == "" {
+			return "", nil, fmt.Errorf("نام فیلد در عملگر is not null نامعتبر است: %s", cond)
+		}
+		return fmt.Sprintf("%s IS NOT NULL", columnExprForField(field)), nil, nil
+	}
+	if strings.HasSuffix(lowerCond, " is null") {
+		field := sanitizeIdentifier(strings.TrimSpace(cond[:len(cond)-len(" is null")]))
+		if field == "" {
+			return "", nil, fmt.Errorf("نام فیلد در عملگر is null نامعتبر است: %s", cond)
+		}
+		return fmt.Sprintf("%s IS NULL", columnExprForField(field)), nil, nil
+	}
+
+	operators := []string{"!=", "!~", ">=", "<=", "=", ">", "<", "~"}
 	var op string
 	foundOp := false
 	for _, candidate := range operators {
@@ -219,6 +302,8 @@ func parseSingleCondition(cond string) (string, []interface{}, error) {
 		return fmt.Sprintf("%s <= ?", colExpr), []interface{}{parseTypedValue(val)}, nil
 	case "~":
 		return fmt.Sprintf("%s LIKE ?", colExpr), []interface{}{"%" + val + "%"}, nil
+	case "!~":
+		return fmt.Sprintf("%s NOT LIKE ?", colExpr), []interface{}{"%" + val + "%"}, nil
 	default:
 		return "", nil, fmt.Errorf("عملگر پشتیبانی‌نشده: %s", op)
 	}
