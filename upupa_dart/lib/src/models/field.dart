@@ -1,3 +1,4 @@
+// upupa_dart/lib/src/models/field.dart
 class Field {
   final String name;
   final String type;

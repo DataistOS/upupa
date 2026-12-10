@@ -249,23 +249,29 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
-                  padding: const EdgeInsets.all(16.0),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12.0,
+                    vertical: 16.0,
+                  ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      InkWell(
-                        onTap: () {
-                          setState(() {
-                            _selectedCollection = null;
-                            _showLogs = false;
-                          });
-                        },
-                        child: const Text(
-                          'Upupa',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
+                      Flexible(
+                        child: InkWell(
+                          onTap: () {
+                            setState(() {
+                              _selectedCollection = null;
+                              _showLogs = false;
+                            });
+                          },
+                          child: const Text(
+                            'Upupa',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
                       ),
@@ -273,6 +279,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 32,
+                            ),
+                            visualDensity: VisualDensity.compact,
                             icon: const Icon(
                               Icons.person_outline,
                               color: Colors.white70,
@@ -287,6 +299,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                             },
                           ),
                           IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 32,
+                            ),
+                            visualDensity: VisualDensity.compact,
                             icon: const Icon(
                               Icons.show_chart,
                               color: Colors.white70,
@@ -301,6 +319,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                             },
                           ),
                           IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 32,
+                            ),
+                            visualDensity: VisualDensity.compact,
                             icon: const Icon(
                               Icons.settings_outlined,
                               color: Colors.white70,
@@ -317,6 +341,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                             },
                           ),
                           IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 32,
+                            ),
+                            visualDensity: VisualDensity.compact,
                             icon: const Icon(
                               Icons.logout,
                               color: Colors.white70,

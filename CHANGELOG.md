@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.9.0] - 2026-12-10
+
+### Added
+- **Workspace Verification**: Added `checks.sh` to run static analysis and test suites across `upupa_backend`, `upupa_frontend`, and `upupa_dart`.
+- **Go Backend Tests (`upupa_backend`)**: Added unit and integration tests covering `cmd` (`main`, `serve`), `auth` (`handlers`, `impersonate`, `mfa`, `oauth`, `otp`), `backup`, `collections` (`batch`, collection types/rules, `handlers`, `indexes`, `rules`, `transfer`, and all field types), `cron`, `hooks`, `mailer`, `migrations`, `profile`, `realtime`, `storage`, `store`, and `pkg` (`auth`, `models`).
+- **Flutter Frontend Tests (`upupa_frontend`)**: Added unit and widget tests for `auth`, `collections` (models, pages, services, and field/form/list widgets), `logs`, `settings`, and `main`.
+- **Dart SDK Tests (`upupa_dart`)**: Expanded test suite coverage across client, auth store, exceptions, models, and services (`auth`, `base`, `collection`, `record`, `realtime`, `storage`).
+
+### Changed
+- **Version Bump**: Updated `VERSION` to `0.9.0` and updated dependency configurations in `upupa_dart/pubspec.yaml` and `upupa_frontend/pubspec.yaml`.
+- **Backend & SDK Updates**: Updated collection index handling (`upupa_backend/internal/features/collections/indexes.go`), realtime handlers and hub (`upupa_backend/internal/features/realtime/handlers.go`, `hub.go`), and Dart client/field model updates (`upupa_dart/lib/src/client.dart`, `upupa_dart/lib/src/models/field.dart`).
+
+### Fixed
+- **Flutter UI & Widget Tests**: Fixed layout/overflow and widget test expectations across `profile_screen.dart`, `collection_list_screen.dart`, auth screens (`register_screen_test.dart`, etc.), and collection screens (`collection_rules_screen_test.dart`, `collection_schema_screen_test.dart`, `record_detail_screen_test.dart`, `record_list_screen_test.dart`).
+
 ## [0.6.5] - 2026-12-05
 
 ### Added

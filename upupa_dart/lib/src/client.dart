@@ -1,3 +1,4 @@
+// upupa_dart/lib/src/client.dart
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'auth_store.dart';

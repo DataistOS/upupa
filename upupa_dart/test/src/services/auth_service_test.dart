@@ -1,4 +1,4 @@
-// upupa_dart/test/auth_service_test.dart
+// upupa_dart/test/src/services/auth_service_test.dart
 import 'package:test/test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';

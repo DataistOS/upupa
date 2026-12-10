@@ -10,6 +10,7 @@ type Client struct {
 	ID     string
 	Send   chan []byte
 	Topics map[string]bool
+	closed bool
 }
 
 type SSEHub struct {
@@ -31,10 +32,20 @@ func NewSSEHub() *SSEHub {
 		clients:    make(map[*Client]bool),
 		register:   make(chan *Client),
 		unregister: make(chan *Client),
-		broadcast:  make(chan Message),
+		broadcast:  make(chan Message, 64),
 	}
 	go hub.run()
 	return hub
+}
+
+func (h *SSEHub) removeClientLocked(client *Client) {
+	if _, ok := h.clients[client]; ok {
+		delete(h.clients, client)
+		if !client.closed {
+			client.closed = true
+			close(client.Send)
+		}
+	}
 }
 
 func (h *SSEHub) run() {
@@ -47,34 +58,32 @@ func (h *SSEHub) run() {
 
 		case client := <-h.unregister:
 			h.mutex.Lock()
-			if _, ok := h.clients[client]; ok {
-				delete(h.clients, client)
-				close(client.Send)
-			}
+			h.removeClientLocked(client)
 			h.mutex.Unlock()
 
 		case message := <-h.broadcast:
-			h.mutex.RLock()
 			payload, err := json.Marshal(message)
 			if err != nil {
-				h.mutex.RUnlock()
 				continue
 			}
 
+			h.mutex.Lock()
 			for client := range h.clients {
 				select {
 				case client.Send <- payload:
 				default:
-					close(client.Send)
-					delete(h.clients, client)
+					h.removeClientLocked(client)
 				}
 			}
-			h.mutex.RUnlock()
+			h.mutex.Unlock()
 		}
 	}
 }
 
 func (h *SSEHub) Broadcast(event string, channel string, data interface{}) {
+	if h == nil {
+		return
+	}
 	h.broadcast <- Message{
 		Event:   event,
 		Channel: channel,

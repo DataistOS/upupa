@@ -1,12 +1,17 @@
+// upupa_backend/internal/features/realtime/handlers.go
 package realtime
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 )
+
+var clientSeq uint64
 
 func RegisterRoutes(r chi.Router) {
 	r.Route("/realtime", func(r chi.Router) {
@@ -26,10 +31,16 @@ func handleSSEConnection(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 
+	seq := atomic.AddUint64(&clientSeq, 1)
 	client := &Client{
-		ID:     fmt.Sprintf("%d", time.Now().UnixNano()),
+		ID:     fmt.Sprintf("%d_%d", time.Now().UnixNano(), seq),
 		Send:   make(chan []byte, 256),
 		Topics: make(map[string]bool),
+	}
+
+	topic := r.URL.Query().Get("topic")
+	if topic != "" {
+		client.Topics[topic] = true
 	}
 
 	GlobalHub.register <- client
@@ -37,7 +48,7 @@ func handleSSEConnection(w http.ResponseWriter, r *http.Request) {
 		GlobalHub.unregister <- client
 	}()
 
-	fmt.Fprintf(w, "event: connected\ndata: {\"clientId\": \"%s\"}\n\n", client.ID)
+	fmt.Fprintf(w, "event: connected\ndata: {\"clientId\":%q}\n\n", client.ID)
 	flusher.Flush()
 
 	ticker := time.NewTicker(15 * time.Second)
@@ -48,11 +59,16 @@ func handleSSEConnection(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 
-		case message, ok := <-client.Send:
+		case rawMsg, ok := <-client.Send:
 			if !ok {
 				return
 			}
-			fmt.Fprintf(w, "data: %s\n\n", message)
+			var msg Message
+			if err := json.Unmarshal(rawMsg, &msg); err == nil && msg.Event != "" {
+				fmt.Fprintf(w, "event: %s\ndata: %s\n\n", msg.Event, rawMsg)
+			} else {
+				fmt.Fprintf(w, "data: %s\n\n", rawMsg)
+			}
 			flusher.Flush()
 
 		case <-ticker.C:
