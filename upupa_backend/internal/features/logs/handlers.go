@@ -20,6 +20,16 @@ func (w *statusResponseWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
+func (w *statusResponseWriter) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w *statusResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 type LogRepository interface {
 	SaveLog(method, url string, status int, ip, referer string, createdAt time.Time) error
 	GetLogs(limit int) ([]models.RequestLog, error)

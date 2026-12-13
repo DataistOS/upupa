@@ -20,16 +20,28 @@ func RegisterRoutes(r chi.Router) {
 }
 
 func handleSSEConnection(w http.ResponseWriter, r *http.Request) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "Streaming unsupported!", http.StatusInternalServerError)
-		return
+	rc := http.NewResponseController(w)
+	flusher, hasFlusher := w.(http.Flusher)
+	if !hasFlusher {
+		if err := rc.Flush(); err != nil {
+			http.Error(w, "Streaming unsupported!", http.StatusInternalServerError)
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
+
+	flush := func() {
+		if err := rc.Flush(); err == nil {
+			return
+		}
+		if hasFlusher {
+			flusher.Flush()
+		}
+	}
 
 	seq := atomic.AddUint64(&clientSeq, 1)
 	client := &Client{
@@ -49,7 +61,7 @@ func handleSSEConnection(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	fmt.Fprintf(w, "event: connected\ndata: {\"clientId\":%q}\n\n", client.ID)
-	flusher.Flush()
+	flush()
 
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
@@ -69,11 +81,11 @@ func handleSSEConnection(w http.ResponseWriter, r *http.Request) {
 			} else {
 				fmt.Fprintf(w, "data: %s\n\n", rawMsg)
 			}
-			flusher.Flush()
+			flush()
 
 		case <-ticker.C:
 			fmt.Fprintf(w, ":ping\n\n")
-			flusher.Flush()
+			flush()
 		}
 	}
 }
