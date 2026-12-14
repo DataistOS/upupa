@@ -1,0 +1,172 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Upupa — Auth, Record, Media & Runtime States",
+    "subtitle": "State lifecycles across authentication, records/realtime, media sync, and server boot",
+    "output": "html/04-states.html"
+  },
+  "components": [
+    {
+      "id": "st_unauth",
+      "type": "external",
+      "label": "Unauthenticated",
+      "sublabel": "No active session or token",
+      "pos": [40, 80],
+      "size": [205, 65],
+      "tag": "auth state"
+    },
+    {
+      "id": "st_challenge",
+      "type": "backend",
+      "label": "Challenge / Pending",
+      "sublabel": "Login · OTP · MFA · OAuth · Reset",
+      "pos": [320, 80],
+      "size": [220, 65],
+      "tag": "auth state"
+    },
+    {
+      "id": "st_authed",
+      "type": "frontend",
+      "label": "Authenticated",
+      "sublabel": "Verified token in auth_store",
+      "pos": [615, 80],
+      "size": [210, 65],
+      "tag": "auth state"
+    },
+    {
+      "id": "st_impersonated",
+      "type": "backend",
+      "label": "Impersonated Session",
+      "sublabel": "Scoped impersonation active",
+      "pos": [900, 80],
+      "size": [215, 65],
+      "tag": "auth state"
+    },
+    {
+      "id": "st_rec_pending",
+      "type": "backend",
+      "label": "Record / Batch Pending",
+      "sublabel": "Schema, fields & rules validated",
+      "pos": [40, 210],
+      "size": [215, 65],
+      "tag": "data state"
+    },
+    {
+      "id": "st_rec_persisted",
+      "type": "cloud",
+      "label": "Persisted",
+      "sublabel": "Saved in SQLite store",
+      "pos": [325, 210],
+      "size": [210, 65],
+      "tag": "data state"
+    },
+    {
+      "id": "st_rec_synced",
+      "type": "messagebus",
+      "label": "Realtime Synced",
+      "sublabel": "Broadcast via hub.go",
+      "pos": [615, 210],
+      "size": [210, 65],
+      "tag": "data state"
+    },
+    {
+      "id": "st_media_staged",
+      "type": "cloud",
+      "label": "Staged Temp File",
+      "sublabel": "tmp_... in storage/uploads",
+      "pos": [40, 340],
+      "size": [215, 65],
+      "tag": "media state"
+    },
+    {
+      "id": "st_media_linked",
+      "type": "frontend",
+      "label": "Linked & Clean",
+      "sublabel": "Routed via HuMaNager & temp removed",
+      "pos": [325, 340],
+      "size": [220, 65],
+      "tag": "media state"
+    },
+    {
+      "id": "st_boot_ready",
+      "type": "backend",
+      "label": "DB Ready & Active",
+      "sublabel": "serve.go · migrations · cron · realtime",
+      "pos": [615, 340],
+      "size": [225, 65],
+      "tag": "runtime state"
+    }
+  ],
+  "boundaries": [],
+  "connections": [
+    {
+      "from": "st_unauth",
+      "to": "st_challenge",
+      "label": "Auth request",
+      "variant": "emphasis"
+    },
+    {
+      "from": "st_challenge",
+      "to": "st_authed",
+      "label": "Verified token",
+      "variant": "emphasis"
+    },
+    {
+      "from": "st_authed",
+      "to": "st_impersonated",
+      "label": "Impersonate",
+      "variant": "dashed"
+    },
+    {
+      "from": "st_rec_pending",
+      "to": "st_rec_persisted",
+      "label": "Store write",
+      "variant": "emphasis"
+    },
+    {
+      "from": "st_rec_persisted",
+      "to": "st_rec_synced",
+      "label": "hub.go emit",
+      "variant": "emphasis"
+    },
+    {
+      "from": "st_media_staged",
+      "to": "st_media_linked",
+      "label": "HuMaNager sync",
+      "variant": "emphasis"
+    },
+    {
+      "from": "st_rec_persisted",
+      "to": "st_boot_ready",
+      "label": "Runtime loop",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Auth & Session Lifecycle",
+      "items": [
+        "Moves from Unauthenticated through Login, OTP, MFA, OAuth, or Reset challenges into Authenticated",
+        "Supports entering and exiting Impersonated Session state before returning to Unauthenticated on logout or expiry"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Record & Media Lifecycle",
+      "items": [
+        "Validates fields and rules before persisting records/batches and fanning out via hub.go",
+        "Stages uploads as tmp_..., routes via HuMaNager to biological_system, saves relative_path, and cleans temp files"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Runtime & Background Loops",
+      "items": [
+        "cmd/serve.go runs migrations/runner.go to bring SQLite online",
+        "Drives cron/scheduler.go jobs and realtime_service connection states"
+      ]
+    }
+  ]
+}

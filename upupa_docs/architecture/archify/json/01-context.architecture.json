@@ -1,0 +1,225 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Upupa — Ecosystem & Monorepo Context",
+    "subtitle": "Upupa monorepo modules and integrations with Dataist clients, HuMaNager, Bon, and Datavore",
+    "output": "html/01-context.html"
+  },
+  "components": [
+    {
+      "id": "clients_tools",
+      "type": "external",
+      "label": "Clients & Tools",
+      "sublabel": "Daftarche · IranShahr · Ecosystem apps",
+      "pos": [
+        40,
+        120
+      ],
+      "size": [
+        220,
+        65
+      ],
+      "tag": "consumers"
+    },
+    {
+      "id": "upupa_dart",
+      "type": "frontend",
+      "label": "upupa_dart (Dart SDK)",
+      "sublabel": "Client · AuthStore · Auth/Record/Realtime/Storage",
+      "pos": [
+        345,
+        75
+      ],
+      "size": [
+        235,
+        65
+      ],
+      "tag": "sdk"
+    },
+    {
+      "id": "upupa_frontend",
+      "type": "frontend",
+      "label": "upupa_frontend (Flutter)",
+      "sublabel": "Admin & App UI · Auth · Collections · Settings",
+      "pos": [
+        345,
+        185
+      ],
+      "size": [
+        235,
+        65
+      ],
+      "tag": "ui"
+    },
+    {
+      "id": "upupa_backend",
+      "type": "backend",
+      "label": "upupa_backend (Go)",
+      "sublabel": "Auth · Collections · Realtime · Storage · Store · Cron",
+      "pos": [
+        665,
+        130
+      ],
+      "size": [
+        240,
+        65
+      ],
+      "tag": "baas core"
+    },
+    {
+      "id": "root_ops",
+      "type": "backend",
+      "label": "Root Runtime & Docs",
+      "sublabel": "docker-compose · checks.sh · upupa_docs (Sphinx)",
+      "pos": [
+        665,
+        255
+      ],
+      "size": [
+        240,
+        65
+      ],
+      "tag": "ops & docs"
+    },
+    {
+      "id": "humanager",
+      "type": "external",
+      "label": "HuMaNager Daemon",
+      "sublabel": "biological_system media routing & storage",
+      "pos": [
+        995,
+        75
+      ],
+      "size": [
+        225,
+        65
+      ],
+      "tag": "daemon"
+    },
+    {
+      "id": "bon_bus",
+      "type": "messagebus",
+      "label": "Bon Event Bus",
+      "sublabel": "Asynchronous ecosystem event stream",
+      "pos": [
+        995,
+        185
+      ],
+      "size": [
+        225,
+        65
+      ],
+      "tag": "event bus"
+    },
+    {
+      "id": "datavore",
+      "type": "cloud",
+      "label": "Datavore",
+      "sublabel": "ERP & long-term archives",
+      "pos": [
+        995,
+        295
+      ],
+      "size": [
+        225,
+        65
+      ],
+      "tag": "erp & archive"
+    }
+  ],
+  "boundaries": [],
+  "connections": [
+    {
+      "from": "clients_tools",
+      "to": "upupa_dart",
+      "label": "SDK calls",
+      "variant": "emphasis"
+    },
+    {
+      "from": "clients_tools",
+      "to": "upupa_frontend",
+      "label": "UI usage",
+      "variant": "emphasis"
+    },
+    {
+      "from": "upupa_dart",
+      "to": "upupa_backend",
+      "label": "REST & Realtime",
+      "variant": "emphasis",
+      "labelAt": [
+        622,
+        92
+      ]
+    },
+    {
+      "from": "upupa_frontend",
+      "to": "upupa_backend",
+      "label": "Admin & App API",
+      "variant": "emphasis",
+      "labelAt": [
+        622,
+        228
+      ]
+    },
+    {
+      "from": "root_ops",
+      "to": "upupa_backend",
+      "label": "Runtime & checks",
+      "variant": "dashed"
+    },
+    {
+      "from": "upupa_backend",
+      "to": "humanager",
+      "label": "Media sync",
+      "variant": "emphasis",
+      "labelAt": [
+        950,
+        92
+      ]
+    },
+    {
+      "from": "upupa_backend",
+      "to": "bon_bus",
+      "label": "Publish events",
+      "variant": "emphasis",
+      "labelAt": [
+        950,
+        196
+      ]
+    },
+    {
+      "from": "bon_bus",
+      "to": "datavore",
+      "label": "ERP & archive sync",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Monorepo Modules",
+      "items": [
+        "upupa_backend implements the Go BaaS core with auth, collections, realtime hub, storage, and store",
+        "upupa_dart provides typed Dart client, models, auth store, and service wrappers",
+        "upupa_frontend delivers Flutter UI for auth, collections, and settings/backup/transfer"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Ecosystem Integration",
+      "items": [
+        "Routes media files through HuMaNager into biological_system storage paths",
+        "Publishes domain/media events onto Bon Event Bus for downstream consumers like Datavore"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Operations & Documentation",
+      "items": [
+        "Root runtime includes docker-compose.yaml, Dockerfile, checks.sh, and VERSION",
+        "upupa_docs houses Sphinx documentation alongside Archify and Mermaid architecture views"
+      ]
+    }
+  ]
+}

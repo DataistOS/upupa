@@ -1,0 +1,140 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Upupa — Repository & Package Structure",
+    "subtitle": "Directory layout across upupa_backend, upupa_dart, upupa_frontend, and upupa_docs",
+    "output": "html/02-structure.html"
+  },
+  "components": [
+    {
+      "id": "backend_cmd",
+      "type": "backend",
+      "label": "backend/cmd",
+      "sublabel": "main.go · serve.go · static/",
+      "pos": [40, 80],
+      "size": [220, 65],
+      "tag": "upupa_backend"
+    },
+    {
+      "id": "backend_features",
+      "type": "backend",
+      "label": "backend/internal/features",
+      "sublabel": "auth · collections · realtime · storage · cron · backup",
+      "pos": [40, 195],
+      "size": [245, 65],
+      "tag": "upupa_backend"
+    },
+    {
+      "id": "backend_store",
+      "type": "cloud",
+      "label": "backend/store & storage",
+      "sublabel": "sqlite.go · repository.go · upupa_backend.db · uploads",
+      "pos": [40, 310],
+      "size": [245, 65],
+      "tag": "persistence"
+    },
+    {
+      "id": "dart_sdk",
+      "type": "frontend",
+      "label": "upupa_dart",
+      "sublabel": "lib/src (client, auth_store, models, services) · test/",
+      "pos": [375, 110],
+      "size": [245, 65],
+      "tag": "dart sdk"
+    },
+    {
+      "id": "flutter_ui",
+      "type": "frontend",
+      "label": "upupa_frontend",
+      "sublabel": "lib/features (auth, collections, settings) · web · test",
+      "pos": [375, 245],
+      "size": [245, 65],
+      "tag": "flutter ui"
+    },
+    {
+      "id": "docs_sphinx",
+      "type": "external",
+      "label": "upupa_docs",
+      "sublabel": "Sphinx (source, Makefile, build) · architecture/",
+      "pos": [705, 110],
+      "size": [235, 65],
+      "tag": "docs"
+    },
+    {
+      "id": "extra_dirs",
+      "type": "external",
+      "label": "upupa_golang & javascript",
+      "sublabel": "Complementary packages & root ops scripts",
+      "pos": [705, 245],
+      "size": [235, 65],
+      "tag": "monorepo"
+    }
+  ],
+  "boundaries": [],
+  "connections": [
+    {
+      "from": "backend_cmd",
+      "to": "backend_features",
+      "label": "Wires features",
+      "variant": "emphasis"
+    },
+    {
+      "from": "backend_features",
+      "to": "backend_store",
+      "label": "Queries & files",
+      "variant": "emphasis"
+    },
+    {
+      "from": "dart_sdk",
+      "to": "backend_cmd",
+      "label": "HTTP & SSE",
+      "variant": "emphasis"
+    },
+    {
+      "from": "flutter_ui",
+      "to": "dart_sdk",
+      "label": "SDK services",
+      "variant": "emphasis"
+    },
+    {
+      "from": "docs_sphinx",
+      "to": "dart_sdk",
+      "label": "SDK reference",
+      "variant": "dashed"
+    },
+    {
+      "from": "extra_dirs",
+      "to": "backend_cmd",
+      "label": "Monorepo tooling",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Go Backend Layout",
+      "items": [
+        "cmd/ serves HTTP and embedded/static assets via main.go and serve.go",
+        "internal/features/ groups auth, collections (fields, rules, indexes, batch, transfer), realtime, storage, cron, and backup",
+        "internal/store/ and storage/ manage SQLite queries, migrations, uploads, and upupa_backend.db"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Dart SDK & Flutter Frontend",
+      "items": [
+        "upupa_dart structures client, auth_store, exceptions, models, and services with alignment tests",
+        "upupa_frontend organizes auth, collections, and settings (backup & transfer) feature modules"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Docs & Complementary Packages",
+      "items": [
+        "upupa_docs separates Sphinx documentation and architecture diagrams cleanly",
+        "upupa_golang and upupa_javascript sit alongside root operational files in the monorepo"
+      ]
+    }
+  ]
+}

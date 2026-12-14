@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Upupa — Architecture Overview",
+    "subtitle": "Go BaaS backend, Dart SDK, Flutter client, media/event integrations, and Sphinx docs",
+    "output": "html/upupa.html"
+  },
+  "components": [
+    {
+      "id": "upupa_frontend",
+      "type": "frontend",
+      "label": "upupa_frontend",
+      "sublabel": "Flutter auth, collections & settings",
+      "pos": [
+        40,
+        185
+      ],
+      "size": [
+        210,
+        65
+      ],
+      "tag": "presentation"
+    },
+    {
+      "id": "upupa_dart",
+      "type": "frontend",
+      "label": "upupa_dart SDK",
+      "sublabel": "Client, AuthStore & domain services",
+      "pos": [
+        325,
+        185
+      ],
+      "size": [
+        215,
+        65
+      ],
+      "tag": "sdk"
+    },
+    {
+      "id": "upupa_backend",
+      "type": "backend",
+      "label": "upupa_backend (Go)",
+      "sublabel": "Auth, collections, realtime, storage, store",
+      "pos": [
+        615,
+        185
+      ],
+      "size": [
+        230,
+        65
+      ],
+      "tag": "core backend"
+    },
+    {
+      "id": "sqlite_storage",
+      "type": "cloud",
+      "label": "SQLite & storage/",
+      "sublabel": "upupa_backend.db, migrations & uploads",
+      "pos": [
+        920,
+        85
+      ],
+      "size": [
+        220,
+        65
+      ],
+      "tag": "storage"
+    },
+    {
+      "id": "humanager_bon",
+      "type": "messagebus",
+      "label": "HuMaNager & Bon Bus",
+      "sublabel": "Media routing & ecosystem event bus",
+      "pos": [
+        920,
+        195
+      ],
+      "size": [
+        220,
+        65
+      ],
+      "tag": "integrations"
+    },
+    {
+      "id": "upupa_docs",
+      "type": "external",
+      "label": "upupa_docs (Sphinx & Archify)",
+      "sublabel": "Sphinx HTML/doctrees & architecture views",
+      "pos": [
+        920,
+        305
+      ],
+      "size": [
+        225,
+        65
+      ],
+      "tag": "documentation"
+    }
+  ],
+  "boundaries": [],
+  "connections": [
+    {
+      "from": "upupa_frontend",
+      "to": "upupa_dart",
+      "label": "SDK calls",
+      "variant": "emphasis"
+    },
+    {
+      "from": "upupa_dart",
+      "to": "upupa_backend",
+      "label": "REST & Realtime",
+      "variant": "emphasis",
+      "labelAt": [
+        577,
+        152
+      ]
+    },
+    {
+      "from": "upupa_backend",
+      "to": "sqlite_storage",
+      "label": "DB & uploads",
+      "variant": "emphasis"
+    },
+    {
+      "from": "upupa_backend",
+      "to": "humanager_bon",
+      "label": "Media & events",
+      "variant": "dashed"
+    },
+    {
+      "from": "upupa_docs",
+      "to": "upupa_backend",
+      "label": "Documents system",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Unified BaaS Architecture",
+      "items": [
+        "Combines a Go backend (auth, collections, hooks, realtime hub, storage, cron, backup) with Dart and Flutter layers",
+        "Keeps collection schema, rules, and record mutations centralized in Go"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Data & Media Guarantees",
+      "items": [
+        "Persists structured data in SQLite and stages uploads before HuMaNager routing and Bon event publishing"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Documentation Layout",
+      "items": [
+        "Organizes Sphinx sources/builds alongside Mermaid and Archify views under upupa_docs"
+      ]
+    }
+  ]
+}

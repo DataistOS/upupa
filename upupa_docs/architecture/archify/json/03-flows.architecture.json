@@ -1,0 +1,260 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Upupa — Runtime, Realtime & Media Sync Flows",
+    "subtitle": "Client SDK requests, Go backend feature handlers, SQLite persistence, HuMaNager, and Bon",
+    "output": "html/03-flows.html"
+  },
+  "components": [
+    {
+      "id": "flutter_ui",
+      "type": "frontend",
+      "label": "upupa_frontend",
+      "sublabel": "auth · collections · settings UI",
+      "pos": [
+        40,
+        145
+      ],
+      "size": [
+        205,
+        65
+      ],
+      "tag": "client layer"
+    },
+    {
+      "id": "dart_sdk",
+      "type": "frontend",
+      "label": "upupa_dart SDK",
+      "sublabel": "client · auth_store · services",
+      "pos": [
+        320,
+        145
+      ],
+      "size": [
+        210,
+        65
+      ],
+      "tag": "client layer"
+    },
+    {
+      "id": "go_entry",
+      "type": "backend",
+      "label": "cmd/main.go & serve.go",
+      "sublabel": "HTTP router & static web build",
+      "pos": [
+        605,
+        60
+      ],
+      "size": [
+        220,
+        65
+      ],
+      "tag": "entry"
+    },
+    {
+      "id": "go_auth_coll",
+      "type": "backend",
+      "label": "auth & collections/hooks",
+      "sublabel": "login/OTP/MFA/OAuth · fields/rules/batch",
+      "pos": [
+        605,
+        165
+      ],
+      "size": [
+        235,
+        65
+      ],
+      "tag": "core features"
+    },
+    {
+      "id": "go_realtime",
+      "type": "backend",
+      "label": "features/realtime (hub.go)",
+      "sublabel": "Realtime subscriptions & event fan-out",
+      "pos": [
+        605,
+        270
+      ],
+      "size": [
+        230,
+        65
+      ],
+      "tag": "realtime"
+    },
+    {
+      "id": "go_storage",
+      "type": "backend",
+      "label": "storage & media_sync.go",
+      "sublabel": "tmp_... staging · HuMaNager & Bon sync",
+      "pos": [
+        605,
+        375
+      ],
+      "size": [
+        230,
+        65
+      ],
+      "tag": "media sync"
+    },
+    {
+      "id": "sqlite_store",
+      "type": "cloud",
+      "label": "internal/store & SQLite",
+      "sublabel": "sqlite.go · repository.go · upupa_backend.db",
+      "pos": [
+        915,
+        110
+      ],
+      "size": [
+        225,
+        65
+      ],
+      "tag": "persistence"
+    },
+    {
+      "id": "tmp_uploads",
+      "type": "cloud",
+      "label": "storage/uploads",
+      "sublabel": "Temporary staged files (tmp_...)",
+      "pos": [
+        915,
+        225
+      ],
+      "size": [
+        225,
+        65
+      ],
+      "tag": "temp stage"
+    },
+    {
+      "id": "humanager",
+      "type": "external",
+      "label": "HuMaNager Daemon",
+      "sublabel": "Routes file to biological_system path",
+      "pos": [
+        915,
+        340
+      ],
+      "size": [
+        225,
+        65
+      ],
+      "tag": "daemon"
+    },
+    {
+      "id": "bon_bus",
+      "type": "messagebus",
+      "label": "Bon Event Bus",
+      "sublabel": "Publishes file & domain event payload",
+      "pos": [
+        915,
+        445
+      ],
+      "size": [
+        225,
+        65
+      ],
+      "tag": "event bus"
+    }
+  ],
+  "boundaries": [],
+  "connections": [
+    {
+      "from": "flutter_ui",
+      "to": "dart_sdk",
+      "label": "Invokes SDK",
+      "variant": "emphasis"
+    },
+    {
+      "from": "dart_sdk",
+      "to": "go_entry",
+      "label": "REST / Auth / CRUD",
+      "variant": "emphasis",
+      "labelAt": [
+        625,
+        139
+      ]
+    },
+    {
+      "from": "dart_sdk",
+      "to": "go_realtime",
+      "label": "Realtime stream",
+      "variant": "dashed"
+    },
+    {
+      "from": "go_entry",
+      "to": "go_auth_coll",
+      "label": "Auth & data routes",
+      "variant": "emphasis"
+    },
+    {
+      "from": "go_auth_coll",
+      "to": "sqlite_store",
+      "label": "Persist records",
+      "variant": "emphasis"
+    },
+    {
+      "from": "go_auth_coll",
+      "to": "go_realtime",
+      "label": "Emit changes",
+      "variant": "dashed"
+    },
+    {
+      "from": "dart_sdk",
+      "to": "go_storage",
+      "label": "File upload / sync",
+      "variant": "emphasis"
+    },
+    {
+      "from": "go_storage",
+      "to": "tmp_uploads",
+      "label": "Stage tmp_...",
+      "variant": "emphasis",
+      "labelAt": [
+        872,
+        336
+      ]
+    },
+    {
+      "from": "go_storage",
+      "to": "humanager",
+      "label": "Route & save file",
+      "variant": "emphasis"
+    },
+    {
+      "from": "go_storage",
+      "to": "bon_bus",
+      "label": "Publish payload",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "API & Realtime Flow",
+      "items": [
+        "upupa_frontend calls upupa_dart over REST, auth, CRUD/batch, and realtime streams",
+        "Go backend enforces collection fields, rules, and indexes before persisting to SQLite",
+        "hub.go broadcasts record and collection mutations to subscribed clients"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Media Sync Pipeline",
+      "items": [
+        "Uploads first stage as tmp_... under storage/uploads",
+        "media_sync.go routes the file through HuMaNager into biological_system",
+        "Persists relative_path, cleans up temp artifacts, and publishes event payload to Bon"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Operational Subsystems",
+      "items": [
+        "migrations, cron, mailer, and backup run alongside core request handling",
+        "cmd/static serves compiled web assets from the Go server"
+      ]
+    }
+  ]
+}

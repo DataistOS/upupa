@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "24a35f07-8914-42d5-bf09-33ce63098bab",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/home/hadi/5ec0ndbr42n/biological_system/nervous_system/central_nervous_system/brain/mind/memory/founder_loc/ftdc_ir/srv_repositories/upupa/upupa_docs/architecture/archify/json/upupa.architecture.json",
+  "output": "/home/hadi/5ec0ndbr42n/biological_system/nervous_system/central_nervous_system/brain/mind/memory/founder_loc/ftdc_ir/srv_repositories/upupa/upupa_docs/architecture/archify/html/upupa.html",
+  "specification": {
+    "sha256": "b8e0c51b5160a6a7159869cb62a482c2d4ba1a46661d274b505b8a107a78bab0",
+    "bytes": 3500
+  },
+  "artifact": {
+    "sha256": "f3ec05304309b59a45d45ecc94d30018792dcf3fc2dc0ef80c7124e9f9646a87",
+    "bytes": 939279
+  }
+}

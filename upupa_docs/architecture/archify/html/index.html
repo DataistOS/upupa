@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Architecture Views Index</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0f17;
+      --panel: #121826;
+      --border: #243047;
+      --text: #e6edf7;
+      --muted: #93a4be;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 20px;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    h1 { margin: 0 0 8px; font-size: 24px; }
+    p.lead { margin: 0 0 24px; color: var(--muted); font-size: 14px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      display: block;
+      text-decoration: none;
+      color: inherit;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      transition: border-color .15s ease, transform .15s ease;
+    }
+    .card:hover {
+      border-color: var(--accent);
+      transform: translateY(-2px);
+    }
+    .slug { font-size: 12px; color: var(--accent); margin-bottom: 6px; font-family: ui-monospace, monospace; }
+    .title { font-size: 16px; font-weight: 600; margin-bottom: 6px; }
+    .sub { font-size: 13px; color: var(--muted); line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Architecture Views</h1>
+    <p class="lead">Generated Archify HTML views (5 views)</p>
+    <div class="grid">
+      <a class="card" href="01-context.html" target="_blank" rel="noopener">
+        <div class="slug">01-context · 01-context.html</div>
+        <div class="title">Upupa — Ecosystem &amp; Monorepo Context</div>
+        <div class="sub">Upupa monorepo modules and integrations with Dataist clients, HuMaNager, Bon, and Datavore</div>
+      </a>
+      <a class="card" href="02-structure.html" target="_blank" rel="noopener">
+        <div class="slug">02-structure · 02-structure.html</div>
+        <div class="title">Upupa — Repository &amp; Package Structure</div>
+        <div class="sub">Directory layout across upupa_backend, upupa_dart, upupa_frontend, and upupa_docs</div>
+      </a>
+      <a class="card" href="03-flows.html" target="_blank" rel="noopener">
+        <div class="slug">03-flows · 03-flows.html</div>
+        <div class="title">Upupa — Runtime, Realtime &amp; Media Sync Flows</div>
+        <div class="sub">Client SDK requests, Go backend feature handlers, SQLite persistence, HuMaNager, and Bon</div>
+      </a>
+      <a class="card" href="04-states.html" target="_blank" rel="noopener">
+        <div class="slug">04-states · 04-states.html</div>
+        <div class="title">Upupa — Auth, Record, Media &amp; Runtime States</div>
+        <div class="sub">State lifecycles across authentication, records/realtime, media sync, and server boot</div>
+      </a>
+      <a class="card" href="upupa.html" target="_blank" rel="noopener">
+        <div class="slug">upupa · upupa.html</div>
+        <div class="title">Upupa — Architecture Overview</div>
+        <div class="sub">Go BaaS backend, Dart SDK, Flutter client, media/event integrations, and Sphinx docs</div>
+      </a>
+    </div>
+  </div>
+</body>
+</html>
