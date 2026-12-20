@@ -1,18 +1,27 @@
-// upupa_backend/cmd/serve.go
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
 var preServeHook func() error
 
+type serveConfig struct {
+	HTTP struct {
+		Address string `yaml:"address"`
+	} `yaml:"http"`
+}
+
 func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 	var httpAddr string
+	var configPath string
 	var showVersion bool
 
 	command := &cobra.Command{
@@ -23,6 +32,26 @@ func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 			if showVersion {
 				fmt.Printf("Upupa Backend Version: %s\n", version)
 				return nil
+			}
+
+			httpFlagChanged := command.Flags().Changed("http")
+
+			if configPath != "" {
+				data, err := os.ReadFile(configPath)
+				if err != nil {
+					return fmt.Errorf("read config file %q: %w", configPath, err)
+				}
+
+				var config serveConfig
+				decoder := yaml.NewDecoder(bytes.NewReader(data))
+				decoder.KnownFields(true)
+				if err := decoder.Decode(&config); err != nil {
+					return fmt.Errorf("parse config file %q: %w", configPath, err)
+				}
+
+				if !httpFlagChanged && config.HTTP.Address != "" {
+					httpAddr = config.HTTP.Address
+				}
 			}
 
 			if httpAddr == "" {
@@ -51,6 +80,13 @@ func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 		"http",
 		"127.0.0.1:8090",
 		"TCP address to listen for the HTTP server (e.g. 127.0.0.1:8090)",
+	)
+
+	command.PersistentFlags().StringVar(
+		&configPath,
+		"config",
+		"",
+		"Path to the YAML configuration file",
 	)
 
 	command.PersistentFlags().BoolVarP(
