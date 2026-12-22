@@ -1,4 +1,3 @@
-// upupa_backend/cmd/main.go
 package main
 
 import (
@@ -12,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,6 +39,32 @@ const DB_FILE = "storage/upupa_backend.db"
 const MIGRATIONS_DIR = "storage/migrations"
 
 var Version = "(untracked)"
+
+func resolveVersion() {
+	if Version != "(untracked)" {
+		return
+	}
+
+	candidates := []string{"VERSION", "../VERSION", "../../VERSION"}
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		for i := 0; i < 4; i++ {
+			candidates = append(candidates, filepath.Join(dir, "VERSION"))
+			dir = filepath.Dir(dir)
+		}
+	}
+
+	for _, path := range candidates {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if v := strings.TrimSpace(string(data)); v != "" {
+			Version = v
+			return
+		}
+	}
+}
 
 type clientBucket struct {
 	count       int
@@ -144,6 +170,7 @@ func corsMiddleware() func(http.Handler) http.Handler {
 }
 
 func main() {
+	resolveVersion()
 	log.Println("Initializing database...")
 
 	dbStore, err := store.NewSQLiteStore(DB_FILE)

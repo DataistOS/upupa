@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -126,4 +129,56 @@ func printAppInfo() {
 	if hostname, err := os.Hostname(); err == nil {
 		fmt.Printf("Hostname: %s\n", hostname)
 	}
+	printRAMInfo()
+	printDiskInfo()
+}
+
+func printRAMInfo() {
+	data, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		fmt.Println("RAM:      unavailable")
+		return
+	}
+
+	var totalKB, availableKB uint64
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		switch fields[0] {
+		case "MemTotal:":
+			totalKB, _ = strconv.ParseUint(fields[1], 10, 64)
+		case "MemAvailable:":
+			availableKB, _ = strconv.ParseUint(fields[1], 10, 64)
+		}
+	}
+	if totalKB == 0 {
+		fmt.Println("RAM:      unavailable")
+		return
+	}
+	fmt.Printf("RAM:      %s total, %s available\n",
+		formatBytes(totalKB*1024), formatBytes(availableKB*1024))
+}
+
+func printDiskInfo() {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(".", &st); err != nil {
+		fmt.Println("Disk:     unavailable")
+		return
+	}
+	fmt.Printf("Disk:     %s free of %s (current dir)\n",
+		formatBytes(st.Bavail*uint64(st.Bsize)),
+		formatBytes(st.Blocks*uint64(st.Bsize)))
+}
+
+func formatBytes(b uint64) string {
+	value := float64(b)
+	for _, unit := range []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB"} {
+		if value < 1024 || unit == "PiB" {
+			return fmt.Sprintf("%.1f %s", value, unit)
+		}
+		value /= 1024
+	}
+	return ""
 }
