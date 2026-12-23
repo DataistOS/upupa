@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -30,6 +31,7 @@ func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 	var configPath string
 	var showVersion bool
 	var showInfo bool
+	var jsonOutput bool
 
 	command := &cobra.Command{
 		Use:          "serve",
@@ -37,7 +39,7 @@ func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(command *cobra.Command, args []string) error {
 			if showInfo {
-				printAppInfo()
+				printAppInfo(jsonOutput)
 				return nil
 			}
 			if showVersion {
@@ -101,6 +103,14 @@ func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 		"Print tool and system information",
 	)
 
+	command.Flags().BoolVarP(
+		&jsonOutput,
+		"json",
+		"j",
+		false,
+		"Output info as JSON (used with --info)",
+	)
+
 	command.PersistentFlags().StringVar(
 		&configPath,
 		"config",
@@ -120,24 +130,71 @@ func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 
 }
 
-func printAppInfo() {
+func printAppInfo(jsonOutput bool) {
+	hostname, _ := os.Hostname()
+	totalRAM, availableRAM, ramOK := readRAMBytes()
+	diskFree, diskTotal, diskOK := readDiskBytes(".")
+
+	if jsonOutput {
+		type ramJSON struct {
+			TotalBytes     uint64 `json:"total_bytes"`
+			AvailableBytes uint64 `json:"available_bytes"`
+		}
+		type diskJSON struct {
+			FreeBytes  uint64 `json:"free_bytes"`
+			TotalBytes uint64 `json:"total_bytes"`
+		}
+		info := struct {
+			Version  string    `json:"version"`
+			Go       string    `json:"go"`
+			Platform string    `json:"platform"`
+			CPUs     int       `json:"cpus"`
+			Hostname string    `json:"hostname,omitempty"`
+			RAM      *ramJSON  `json:"ram,omitempty"`
+			Disk     *diskJSON `json:"disk,omitempty"`
+		}{
+			Version:  Version,
+			Go:       runtime.Version(),
+			Platform: runtime.GOOS + "/" + runtime.GOARCH,
+			CPUs:     runtime.NumCPU(),
+			Hostname: hostname,
+		}
+		if ramOK {
+			info.RAM = &ramJSON{TotalBytes: totalRAM, AvailableBytes: availableRAM}
+		}
+		if diskOK {
+			info.Disk = &diskJSON{FreeBytes: diskFree, TotalBytes: diskTotal}
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(info)
+		return
+	}
+
 	fmt.Println("Upupa Backend Info")
 	fmt.Printf("Version:  %s\n", Version)
 	fmt.Printf("Go:       %s\n", runtime.Version())
 	fmt.Printf("Platform: %s/%s\n", runtime.GOOS, runtime.GOARCH)
 	fmt.Printf("CPUs:     %d\n", runtime.NumCPU())
-	if hostname, err := os.Hostname(); err == nil {
+	if hostname != "" {
 		fmt.Printf("Hostname: %s\n", hostname)
 	}
-	printRAMInfo()
-	printDiskInfo()
+	if ramOK {
+		fmt.Printf("RAM:      %s total, %s available\n", formatBytes(totalRAM), formatBytes(availableRAM))
+	} else {
+		fmt.Println("RAM:      unavailable")
+	}
+	if diskOK {
+		fmt.Printf("Disk:     %s free of %s (current dir)\n", formatBytes(diskFree), formatBytes(diskTotal))
+	} else {
+		fmt.Println("Disk:     unavailable")
+	}
 }
 
-func printRAMInfo() {
+func readRAMBytes() (total, available uint64, ok bool) {
 	data, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
-		fmt.Println("RAM:      unavailable")
-		return
+		return 0, 0, false
 	}
 
 	var totalKB, availableKB uint64
@@ -154,22 +211,17 @@ func printRAMInfo() {
 		}
 	}
 	if totalKB == 0 {
-		fmt.Println("RAM:      unavailable")
-		return
+		return 0, 0, false
 	}
-	fmt.Printf("RAM:      %s total, %s available\n",
-		formatBytes(totalKB*1024), formatBytes(availableKB*1024))
+	return totalKB * 1024, availableKB * 1024, true
 }
 
-func printDiskInfo() {
+func readDiskBytes(path string) (free, total uint64, ok bool) {
 	var st syscall.Statfs_t
-	if err := syscall.Statfs(".", &st); err != nil {
-		fmt.Println("Disk:     unavailable")
-		return
+	if err := syscall.Statfs(path, &st); err != nil {
+		return 0, 0, false
 	}
-	fmt.Printf("Disk:     %s free of %s (current dir)\n",
-		formatBytes(st.Bavail*uint64(st.Bsize)),
-		formatBytes(st.Blocks*uint64(st.Bsize)))
+	return st.Bavail * uint64(st.Bsize), st.Blocks * uint64(st.Bsize), true
 }
 
 func formatBytes(b uint64) string {
