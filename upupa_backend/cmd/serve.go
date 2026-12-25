@@ -32,6 +32,7 @@ func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 	var showVersion bool
 	var showInfo bool
 	var jsonOutput bool
+	var checkConfig bool
 
 	command := &cobra.Command{
 		Use:          "serve",
@@ -45,6 +46,12 @@ func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 			if showVersion {
 				fmt.Printf("Upupa Backend Version: %s\n", version)
 				return nil
+			}
+			if checkConfig {
+				if configPath == "" {
+					return fmt.Errorf("--check-config requires --config")
+				}
+				return checkConfigFile(configPath)
 			}
 
 			httpFlagChanged := command.Flags().Changed("http")
@@ -111,6 +118,13 @@ func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 		"Output info as JSON (used with --info)",
 	)
 
+	command.Flags().BoolVar(
+		&checkConfig,
+		"check-config",
+		false,
+		"Validate the YAML configuration file and exit (used with --config)",
+	)
+
 	command.PersistentFlags().StringVar(
 		&configPath,
 		"config",
@@ -128,6 +142,23 @@ func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 
 	return command
 
+}
+
+func checkConfigFile(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read config file %q: %w", path, err)
+	}
+
+	var config serveConfig
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&config); err != nil {
+		return fmt.Errorf("parse config file %q: %w", path, err)
+	}
+
+	fmt.Printf("Config file %q is valid\n", path)
+	return nil
 }
 
 func printAppInfo(jsonOutput bool) {
