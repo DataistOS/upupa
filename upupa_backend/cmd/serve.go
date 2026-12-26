@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"runtime"
@@ -28,6 +29,7 @@ type serveConfig struct {
 
 func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 	var httpAddr string
+	var port string
 	var configPath string
 	var showVersion bool
 	var showInfo bool
@@ -74,6 +76,19 @@ func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 				}
 			}
 
+			if command.Flags().Changed("port") {
+				p := strings.TrimPrefix(strings.TrimSpace(port), ":")
+				n, err := strconv.Atoi(p)
+				if err != nil || p == "" || n < 1 || n > 65535 {
+					return fmt.Errorf("invalid --port value %q", port)
+				}
+				host := "127.0.0.1"
+				if h, _, err := net.SplitHostPort(httpAddr); err == nil {
+					host = h
+				}
+				httpAddr = net.JoinHostPort(host, p)
+			}
+
 			if httpAddr == "" {
 				httpAddr = "127.0.0.1:8090"
 			}
@@ -100,6 +115,13 @@ func NewServeCommand(handler http.Handler, version string) *cobra.Command {
 		"http",
 		"127.0.0.1:8090",
 		"TCP address to listen for the HTTP server (e.g. 127.0.0.1:8090)",
+	)
+
+	command.PersistentFlags().StringVar(
+		&port,
+		"port",
+		"",
+		"TCP port to listen on (e.g. 8090); overrides port from --http/config",
 	)
 
 	command.Flags().BoolVarP(
